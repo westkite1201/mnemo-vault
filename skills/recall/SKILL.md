@@ -112,6 +112,20 @@ This is the new stage in v0.3. For each candidate, you (Claude) read its **front
 
 **Why frontmatter only**: Saves tokens. Frontmatter has type/topic/services/related_docs/key_decisions/failed_attempts — enough for ranking. Full bodies are read only for top-5 in Stage 4.
 
+#### Cost notice (v0.4.1 — first ranked recall in a session)
+
+If this is the first `mode: ranked` invocation in the current Claude Code session, briefly notify the user one time:
+
+```
+ℹ️ ranked recall은 Anthropic API 호출이 필요합니다 (본인 API 키 사용).
+   호출당 약 $0.012–0.020 (Sonnet 기준). grep 모드는 무료입니다.
+   비용을 피하려면 다음번엔 mode: grep을 명시하세요.
+```
+
+After the first notice, do NOT repeat it within the same session. If `mode` is unspecified, default to `grep` (the offline path) — promote `ranked` only when the user explicitly asks for higher recall quality OR when grep returns 0 candidates.
+
+This is a soft cost-disclosure, not a confirmation gate. Users running automated flows (e.g. `/mnemo-vault:eval`) should not be blocked by the notice.
+
 **Procedure**:
 
 1. For each candidate file path, run `head -40 <file>` (or up to the closing `---` of frontmatter) to extract frontmatter.

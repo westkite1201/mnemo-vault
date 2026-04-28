@@ -105,6 +105,52 @@ Do not create a vault until Obsidian app preflight is completed or explicitly sk
 
 ---
 
+## Phase 0.5: Privacy Disclosure (v0.4.1 NEW — required on first setup)
+
+Before any vault is created or any session is recorded, the user MUST acknowledge the privacy model. `session-save` will auto-capture `git diff` and tool output, which can leak secrets if not redacted.
+
+### Procedure
+
+1. Check whether the user has acknowledged before:
+   ```bash
+   ACK_FILE="${HOME}/.mnemo-vault/privacy-acknowledged.json"
+   ```
+   If `ACK_FILE` exists and is valid JSON with `"acknowledged": true`, skip this phase.
+
+2. If not acknowledged, display the disclosure (one screen, key facts):
+   ```
+   🛡️ Mnemo-vault 프라이버시 안내
+
+   1) session-save는 git diff와 도구 출력을 자동 캡처합니다.
+      → API 키, DB 비밀번호, 개인정보가 들어갈 수 있습니다.
+
+   2) Mnemo-vault는 24개 redaction 규칙으로 자동 마스킹합니다.
+      → 그러나 100% 보장 아님. 사용자가 마지막 방어선입니다.
+
+   3) Vault를 git push하기 전에 반드시 한 번 감사하세요.
+      → 자세한 내용: config/PRIVACY.md
+   ```
+
+3. Use AskUserQuestion to get explicit acknowledgement:
+   ```
+   질문: "위 프라이버시 모델을 이해하고, vault 콘텐츠를 push하기 전에
+          본인이 검토할 책임을 진다는 데 동의하십니까?"
+   options: ["동의 — 계속 진행", "config/PRIVACY.md 먼저 읽기", "취소"]
+   ```
+
+4. If user picks "동의": write `ACK_FILE`:
+   ```json
+   {"acknowledged": true, "version": "v0.4.1", "timestamp": "<ISO-8601>"}
+   ```
+
+5. If user picks "PRIVACY.md 먼저 읽기": Read `${CLAUDE_PLUGIN_ROOT}/config/PRIVACY.md` and display, then re-ask the question.
+
+6. If user picks "취소": stop setup. Do not create vault.
+
+This file (`~/.mnemo-vault/privacy-acknowledged.json`) is per-user, written once. Subsequent setups skip Phase 0.5.
+
+---
+
 **CRITICAL UX RULES**:
 - NEVER ask "press enter to skip/confirm" — empty messages cannot be sent in Claude Code.
 - AskUserQuestion always provides an "Other" option automatically for free-text input.
