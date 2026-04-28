@@ -1,2 +1,2 @@
 #!/usr/bin/env node
-import "../scripts/obsidian-git-setup.mjs";
+import "../plugins/mnemo-vault/scripts/obsidian-git-setup.mjs";

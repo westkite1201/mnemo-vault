@@ -77,6 +77,30 @@ new_vault() {
   local name="$1"
   local vault="$TMP_DIR/$name"
   mkdir -p "$vault/.obsidian"
+  mkdir -p "$vault/.mnemo-vault"
+  local vault_real
+  vault_real="$(cd "$vault" && pwd -P)"
+  jq -n \
+    --arg vault "$vault" \
+    --arg vault_real "$vault_real" \
+    '{
+      schema: "mnemo-vault/setup-state/v1",
+      status: "complete",
+      pluginVersion: "0.4.1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      projectName: "Test Vault",
+      vaultPath: $vault,
+      vaultRealPath: $vault_real,
+      knowledgeDomains: ["Test"],
+      preflight: { status: "installed" },
+      envVar: { name: "OBSIDIAN_VAULT", expectedValue: $vault, currentProcessMatches: true },
+      codexConfigPointer: { created: false },
+      git: { requested: "skip", initialized: false, committed: false, issues: [] },
+      obsidianGit: { choice: "skip", installed: false, enabled: false, preset: "skip", status: "skipped" },
+      hookPreview: { enabled: false, status: "not-installed" },
+      managedArtifacts: []
+    }' > "$vault/.mnemo-vault/setup-state.json"
   printf '%s' "$vault"
 }
 
@@ -147,7 +171,7 @@ printf '{"customKey":true}\n' > "$manual_vault/.obsidian/plugins/obsidian-git/da
 
 run_json_test \
   "manual preset은 명시 enable 때 기존 plugin 목록과 data 키를 보존한다" \
-  'obsidian-git-setup apply "$manual_vault" --preset manual --enable --source-zip "$fixture_zip" --version 9.9.9' \
+  'obsidian-git-setup apply "$manual_vault" --preset manual --enable --reconcile --source-zip "$fixture_zip" --version 9.9.9' \
   "$common_json_contract and .plugin.enabledInVault == true"
 
 jq -e 'index("calendar") and index("obsidian-git") and ([.[] | select(. == "obsidian-git")] | length == 1)' \
@@ -158,7 +182,7 @@ jq -e '.customKey == true and .autoSaveInterval == 0' \
   "$manual_vault/.obsidian/plugins/obsidian-git/data.json" >/dev/null
 pass "manual preset은 기존 data.json 키를 보존한다"
 
-obsidian-git-setup apply "$manual_vault" --preset manual --enable --source-zip "$fixture_zip" --version 9.9.9 >/dev/null
+obsidian-git-setup apply "$manual_vault" --preset manual --enable --reconcile --source-zip "$fixture_zip" --version 9.9.9 >/dev/null
 jq -e '([.[] | select(. == "obsidian-git")] | length == 1)' \
   "$manual_vault/.obsidian/community-plugins.json" >/dev/null
 pass "manual preset 재실행은 idempotent하다"

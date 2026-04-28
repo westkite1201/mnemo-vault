@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -18,6 +18,7 @@ async function makeFixture() {
   await mkdir(join(vaultPath, "작업기록", "트러블슈팅"), { recursive: true });
   await mkdir(join(vaultPath, "작업기록", "회의록"), { recursive: true });
   await mkdir(join(vaultPath, ".mnemo-vault"), { recursive: true });
+  const vaultRealPath = await realpath(vaultPath);
   await writeFile(
     join(vaultPath, ".mnemo-vault", "setup-state.json"),
     `${JSON.stringify(
@@ -29,7 +30,7 @@ async function makeFixture() {
         updatedAt: "2026-01-01T00:00:00.000Z",
         projectName: "Demo Project",
         vaultPath,
-        vaultRealPath: vaultPath,
+        vaultRealPath,
         knowledgeDomains: ["API", "Infra"],
         preflight: { status: "installed" },
         envVar: { name: "OBSIDIAN_VAULT", expectedValue: vaultPath, currentProcessMatches: true },
@@ -446,6 +447,29 @@ test("session-save includes type field in frontmatter", async () => {
     const notePath = join(fixture.vaultPath, run.output.relativePath);
     const note = await readFile(notePath, "utf8");
     assert.match(note, /^type: session-log$/m);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("session-save redacts secrets before writing note", async () => {
+  const fixture = await makeFixture();
+  try {
+    const run = runVaultOps(fixture.vaultPath, [
+      "session-save",
+      "--topic",
+      "Secret Test",
+      "--detail",
+      "OpenAI key sk-1234567890abcdefghijklmnopqrstuv should not persist.",
+      "--no-evidence",
+    ]);
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.redaction.redactedCount, 1);
+    const notePath = join(fixture.vaultPath, run.output.relativePath);
+    const note = await readFile(notePath, "utf8");
+    assert.match(note, /<REDACTED:openai-key>/);
+    assert.doesNotMatch(note, /sk-1234567890abcdefghijklmnopqrstuv/);
+    assert.match(note, /^redacted_count: 1$/m);
   } finally {
     await fixture.cleanup();
   }

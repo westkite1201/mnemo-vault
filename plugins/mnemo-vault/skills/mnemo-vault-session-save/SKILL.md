@@ -18,6 +18,8 @@ current session into the Obsidian vault.
   but skip staging and commit, then report that clearly.
 - If git is safe, stage only the created note, commit it, and verify the index
   is clear for that path after commit.
+- The helper must capture git evidence from the project root and apply bundled
+  redaction rules before writing. Report `redacted_count` even when it is 0.
 - If the resolver fails or setup is incomplete, surface the helper guidance and
   direct the user back to the `mnemo-vault setup` skill.
 
@@ -27,7 +29,8 @@ current session into the Obsidian vault.
 node scripts/vault-ops.mjs session-save \
   --topic "<topic>" \
   --detail "<summary>" \
-  --category "세션기록"
+  --category "세션기록" \
+  --project-root "<current project root>"
 ```
 
 Optional repeated flags:
@@ -40,6 +43,8 @@ Optional repeated flags:
 - `--type "<type>"` — auto-derived from category if omitted (session-log|decision|troubleshooting|meeting-notes)
 - `--service "<service>"` — repeated, names of affected services
 - `--related-doc "<path>"` — repeated, vault-relative path to auto-discover as wikilink
+- `--project-root "<path>"` — project repo used for git diff/status evidence
+- `--no-evidence` — skip git evidence capture for non-code sessions
 
 ## Expected Flow
 
@@ -50,7 +55,7 @@ Optional repeated flags:
    - `트러블슈팅`
    - `회의록`
 3. Run the helper. If related documents are discovered in the vault, pass them as `--related-doc` flags.
-4. Tell the user where the note was written and whether git commit was skipped
-   or completed.
+4. Tell the user where the note was written, whether git commit was skipped
+   or completed, and how many redactions were applied.
 5. If the helper returns setup guidance instead of writing, stop and route the
    user to the setup skill instead of improvising a fallback mutation.

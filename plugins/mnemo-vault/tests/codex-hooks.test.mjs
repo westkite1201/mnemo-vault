@@ -249,14 +249,14 @@ test("repo-local hooks complete resolver-only setup state, normalize Git root, a
     let run = runHooks(["plan", "--mode", "repo-local", "--repo-root", repoSubdir, "--vault", vaultPath]);
     assert.equal(run.result.status, 0, run.result.stderr || run.result.stdout);
     assert.equal(run.output.status, "planned");
-    assert.equal(run.output.repoRoot, repoRoot);
+    assert.equal(run.output.repoRoot, await realpath(repoRoot));
     assert.equal(run.output.completesSetupState, true);
     assert.match(run.output.nextGitignore, /mnemo-vault\.local\.json/);
 
     run = runHooks(["apply", "--mode", "repo-local", "--repo-root", repoSubdir, "--vault", vaultPath]);
     assert.equal(run.result.status, 0, run.result.stderr || run.result.stdout);
     assert.equal(run.output.status, "applied");
-    assert.equal(run.output.repoRoot, repoRoot);
+    assert.equal(run.output.repoRoot, await realpath(repoRoot));
 
     const state = JSON.parse(await readFile(join(vaultPath, ".mnemo-vault", "setup-state.json"), "utf8"));
     assert.equal(state.status, "complete");

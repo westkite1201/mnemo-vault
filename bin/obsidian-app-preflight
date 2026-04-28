@@ -1,2 +1,2 @@
 #!/usr/bin/env node
-import "../scripts/obsidian-app-preflight.mjs";
+import "../plugins/mnemo-vault/scripts/obsidian-app-preflight.mjs";

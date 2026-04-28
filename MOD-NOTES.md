@@ -9,7 +9,7 @@
 > v0.2 목표: 셋업 마찰 제거 + session-save evidence-backed 격상
 > v0.3 목표: 측정 가능한 회상 — 평가 하네스 + ranked recall + health 진단
 > v0.4 목표: vault 위생 + 시크릿 차단 — hygiene 명령 + redaction rules + **mnemo-vault 리브랜드**
-> v0.4.1 목표: 공식 마켓 제출 직전 ship-readiness — 사용자 동의 / API 비용 공시 / 기여 가이드
+> v0.4.1 목표: 공식 마켓 제출 직전 ship-readiness — 사용자 동의 / offline ranked 동작 명시 / 기여 가이드
 
 ---
 
@@ -21,19 +21,19 @@
 
 ### v0.3
 3. **회상 품질 평가 하네스 추가** (30개 gold queries + precision/recall/MRR 측정)
-4. **recall이 grep만 → 3-stage 하이브리드 ranked recall** (Claude 랭킹 + why_matched, 임베딩 없이)
+4. **recall이 grep만 → 3-stage 하이브리드 ranked recall** (local weighted ranking + why_matched, 임베딩 없이)
 5. **`/mnemo-vault:health` 진단 명령** (9개 체크 + 자동 fix 옵션)
 
 ### v0.4
 6. **`/mnemo-vault:hygiene` 명령** (중복 노트 / 깨진 위키링크 / 오래된 노트 정리)
-7. **시크릿 redaction 규칙** (24개 패턴 + auto/ask/preserve 3단 정책)
+7. **시크릿 redaction 규칙** (24개 패턴 + auto-apply / audit metadata 정책)
 8. **session-save Step 2.5에 redaction pass 통합** (vault에 시크릿 박힘 차단)
-9. **PRIVACY.md 가이드** (3단 방어선 + `_private/` 폴더 패턴 + 사고 회복 절차)
+9. **PRIVACY.md 가이드** (redaction helper + `_private/` 수동 패턴 + 사고 회복 절차)
 
 ### v0.4.1 (ship-readiness 패치)
-10. **README 최상단 ⚠️ 경고 배너** (privacy / API 비용 본인 부담 / 플랫폼 지원 명시)
+10. **README 최상단 ⚠️ 경고 배너** (privacy / offline ranked 동작 / 플랫폼 지원 명시)
 11. **setup.md Phase 0.5 — Privacy Disclosure 사용자 동의 단계** (`~/.mnemo-vault/privacy-acknowledged.json` 1회 기록)
-12. **recall SKILL Stage 3 — ranked 모드 비용 공시** (세션당 1회, "$0.012-0.020/call, 본인 API 키")
+12. **recall SKILL Stage 3 — local ranked scoring 명시** (API 키/외부 비용 없음)
 13. **CONTRIBUTING.md** (best-effort 정책 + PR 워크플로우 + 시크릿 hygiene 가이드)
 14. **GitHub Issue/PR 템플릿** (`.github/ISSUE_TEMPLATE/{bug,feature,security}.md` + `PULL_REQUEST_TEMPLATE.md`)
 
@@ -67,7 +67,7 @@
 |------|--------|-------|------|------|
 | `commands/hygiene.md` | — | 246 lines | 신규 — `/mnemo-vault:hygiene` 명령 | duplicates/links/stale 3 서브액션 |
 | `config/redaction-rules.json` | — | 219 lines | 신규 — 24개 시크릿 패턴 | confidence 점수 + 카테고리 분류 |
-| `config/PRIVACY.md` | — | 162 lines | 신규 — privacy 가이드 | 3단 방어선 + `_private/` 패턴 |
+| `config/PRIVACY.md` | — | 162 lines | 신규 — privacy 가이드 | redaction helper + `_private/` 수동 패턴 |
 | `skills/session-save/SKILL.md` | 334 lines | ~395 lines | Step 1.5 + 2.5 (redaction) 추가 | anti-pattern 5→8개 |
 
 추가된 파일 (v0.2-v0.4 누적): 백업본 3개 + MOD-NOTES + 평가 하네스 + hygiene 명령 + privacy config 폴더.
@@ -251,13 +251,13 @@ PROJECT_TYPE=content ✅
 3가지 모드:
 - `grep` (v0.2 baseline) — 키워드 매칭만
 - `catalog` — session-catalog.json 기반 메타 매칭
-- `ranked` (v0.3 핵심) — Claude LLM 랭킹 + why_matched
+- `ranked` (v0.3 핵심) — local weighted ranking + why_matched
 
 핵심 카테고리: exact-match-decision, troubleshooting-recall, service-domain, time-bounded, implicit-recall, failed-attempts-recall, negative-case, english-query, vague-question, unresolved-risks, cross-reference, regression-warning 외 18개. 각 카테고리는 **어느 종류의 회상에서 약한지** 진단용.
 
 빈 vault baseline: pass_rate 13.3% (negative case 4개만 통과). 실제 vault 목표: grep 30~40%, ranked 60~80%.
 
-### 2. LLM 기반 Ranked Recall (skills/recall/SKILL.md v0.3)
+### 2. Local Ranked Recall (skills/recall/SKILL.md v0.3)
 
 문제: v0.2 recall은 grep만. 키워드 안 맞으면 회상 실패. 결과는 mtime 정렬 (의미와 무관).
 
@@ -266,7 +266,7 @@ PROJECT_TYPE=content ✅
 ```
 Stage 1: 환경 + 키워드 추출 (한국어 particles, 영어 stopwords 제거)
 Stage 2: Candidate retrieval (grep + catalog 병렬, 최대 20개) — 결정적, 빠름
-Stage 3: LLM ranking with why_matched (frontmatter만 읽고 Claude가 랭킹)
+Stage 3: local weighted ranking with why_matched (path/frontmatter/excerpt 기반)
 Stage 4: Evidence excerpt (top-5 body 읽어 발췌)
 Stage 5: 한국어 포맷 출력 (랭킹 + 점수 + 매칭이유)
 Stage 6: 현재 질문에 통합 ("이전에 X 결정하셨는데...")
@@ -333,46 +333,44 @@ Stage 6: 현재 질문에 통합 ("이전에 X 결정하셨는데...")
 
 문제: evidence-backed save가 `git diff` + tool output을 캡처. 여기에 자주 시크릿이 끼어든다 (API 키, DB connection string, JWT, 개인정보). vault는 git push될 가능성이 매우 높아 **한 번 박히면 영구 노출**.
 
-해결: 24개 정규식 룰 + 3단 confidence 정책:
+해결: 24개 정규식 룰 + auto-apply / audit metadata 정책:
 
 | 카테고리 | 규칙 수 | 기본 동작 |
 |---------|--------|----------|
 | api-key | 8 (OpenAI/Anthropic/GitHub/AWS/Stripe/Slack/Google) | redact (auto) |
 | credential | 3 (password assignment, env var, DB URL) | redact (auto) |
-| private-key | 2 (PEM, SSH) | PEM은 auto, SSH는 ask |
+| private-key | 2 (PEM, SSH) | PEM은 auto, SSH는 audit |
 | token | 2 (JWT, Bearer) | redact (auto) |
 | pii | 5 (이메일, 전화, 주민번호, 카드, 국제전화) | 신뢰도별 mixed |
-| infra | 2 (내부 IP, 호스트명) | ask |
+| infra | 2 (내부 IP, 호스트명) | audit |
 | identifier | 1 (UUID) | preserve |
 
 핵심 디자인:
-- `confidence ≥ 0.9` + `auto_apply: true` → 사용자 확인 없이 자동 마스킹
-- `confidence 0.7~0.9` → 사용자 사전 승인 (Step 2.5b)
-- `confidence < 0.7` → info만 표시
-- 5개+ 의심 패턴 발견 시 batch 처리 옵션
+- `auto_apply: true` → helper가 노트 작성 전 자동 마스킹
+- `auto_apply: false` → helper가 `redaction_skipped`에 카운트하고 감사 대상으로 남김
+- 대화형 승인 / batch 처리 옵션은 v0.5 후보
 
 ### 3. session-save Step 1.5 + 2.5 통합
 
-Step 1.5에서 redaction-rules.json 로드, Step 2.5에서 적용:
-- 2.5a: auto_apply 규칙 자동 마스킹
-- 2.5b: 의심 패턴 사용자 확인
-- 2.5c: 정보만 표시 (마스킹 안 함)
-- 2.5d: frontmatter에 `redacted_count`, `redacted_categories`, `redaction_skipped` 메타데이터 자동 추가
+Step 1.5에서 redaction guard를 명시하고, helper Step 2.5에서 적용:
+- auto_apply 규칙 자동 마스킹
+- auto_apply=false 규칙은 `redaction_skipped`로 감사 대상화
+- frontmatter에 `redacted_count`, `redacted_categories`, `redaction_skipped` 메타데이터 자동 추가
 
 회상 시 이 메타데이터로 **신뢰 신호** 활용 가능: "redaction 거친 노트" vs "안 거친 노트".
 
 Anti-patterns 3개 추가 (v0.2의 5개 → v0.4에서 8개):
 6. Redaction skip — 절대 금지
-7. 모든 패턴 자동 마스킹 — 보수적이되 무차별 안 됨
+7. helper 우회 금지 — 직접 Markdown 작성 시 redaction/evidence metadata 누락
 8. redacted_count 누락 — 0이라도 명시
 
 ### 4. PRIVACY.md 가이드
 
-3단 방어선 + 회복 절차 문서:
+redaction helper + 회복 절차 문서:
 
 1. **자동 마스킹** (config/redaction-rules.json)
-2. **session-save 사전 승인** (Step 2.5)
-3. **`_private/` 폴더 격리** (gitignore + Obsidian 검색 제외)
+2. **session-save helper redaction metadata** (Step 2.5)
+3. **`_private/` 폴더 수동 격리 패턴** (gitignore + Obsidian 검색 제외)
 
 회복 절차 (이미 박힌 시크릿):
 1. 즉시 노출 차단 (해당 노트 식별)
@@ -422,16 +420,15 @@ False positive 처리 가이드:
 [/mnemo-vault:session-save] (v0.4 강화)
   → Step 1.5 redaction rules 로드
   → Step 2 git evidence 수집
-  → Step 2.5a auto-apply redaction (confidence ≥0.9)
-  → Step 2.5b user-approval redaction (confidence 0.7~0.9)
-  → Step 2.5c info-only patterns
-  → Step 2.5d frontmatter redacted_* 메타데이터 추가
+  → helper auto-apply redaction
+  → helper redaction_skipped audit metadata
+  → frontmatter redacted_* 메타데이터 추가
   → Step 3 LLM 분석 (decisions/failed/risks)
   → Step 5 evidence-v1 + redaction 메타 문서 생성
 
 [/mnemo-vault:recall] (v0.3)
   → Stage 1-2 grep + catalog candidates
-  → Stage 3 Claude ranking + why_matched
+  → Stage 3 local weighted ranking + why_matched
   → Stage 4-5 top-5 발췌 + 포맷 출력
 
 [/mnemo-vault:eval] (v0.3)
@@ -454,7 +451,7 @@ False positive 처리 가이드:
 ## v0.5+ 후보 (다음 마개조에서)
 
 ### 측정/관찰성
-1. **eval.mjs ranked 모드 자동화** — Anthropic SDK 통합으로 자동 측정. 현재는 수동 평가만 가능.
+1. **선택형 LLM reranker** — Anthropic/OpenAI/Ollama rerank를 옵션으로 추가. 기본 helper는 offline 유지.
 2. **임베딩 옵션** — Voyage AI / OpenAI / Ollama. **단** v0.3 ranked recall 평가 결과가 충분히 좋으면 (precision@5 0.7+) 임베딩 추가는 over-engineering. 측정 후 결정.
 3. **시계열 트렌드 차트** — eval results-*.json 누적 분석으로 회상 품질 추이 시각화.
 

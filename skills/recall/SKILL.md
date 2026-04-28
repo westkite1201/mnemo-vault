@@ -2,14 +2,13 @@
 name: recall
 description: >
   Retrieve relevant past context from the Obsidian vault using a 3-stage hybrid pipeline:
-  grep candidates → LLM ranking with reasons → ranked top-K with evidence excerpts.
-  Replaces v0.2 grep-only recall. The LLM stage uses the existing Claude session (no
-  separate embedding model required) and produces ranked results with explicit "why
-  matched" justifications. Triggers: 회상, 기억나, 이전에, 어떻게 했지, recall, remember,
+  grep candidates → local weighted ranking with reasons → ranked top-K with evidence excerpts.
+  Replaces v0.2 grep-only recall with deterministic ranking that needs no API key or
+  separate embedding model. Triggers: 회상, 기억나, 이전에, 어떻게 했지, recall, remember,
   how did we, what did we decide, past decision, 이슈 해결, 작업 기록, 이전 작업, 과거,
   히스토리, 히스토리 확인, 찾아줘, 검색, find, search vault, what was the decision on,
   how was X implemented
-version: 0.3.0
+version: 0.4.1
 allowed-tools:
   - Bash
   - Read
@@ -29,7 +28,8 @@ v0.3 ranks the candidates with the same Claude session that's holding the conver
 - **Why matched** — one sentence per result explaining what made it relevant
 - **Evidence excerpts** — the specific frontmatter field or body section that triggered the match
 
-No separate embedding model. No new infrastructure. Just smarter use of the LLM already in the loop.
+No separate embedding model, API key, or external service. The shipped helper uses
+local weighted scoring over grep/catalog candidates.
 
 ## When to Activate
 
@@ -50,7 +50,7 @@ User query
     ↓
 [Stage 2] Candidate retrieval (grep + catalog)  ← deterministic, fast
     ↓ (up to 20 candidates)
-[Stage 3] LLM ranking with reasons              ← Claude judgment
+[Stage 3] Local ranking with reasons            ← deterministic scoring
     ↓ (top-5)
 [Stage 4] Evidence excerpt extraction           ← Read top-5 files
     ↓
@@ -104,27 +104,19 @@ Apply type filter as additional constraint, not replacement.
 
 **Merge & dedupe** the results into a candidate list, capped at **20 entries**.
 
-If 0 candidates → no need to call LLM. Output: "관련 회상 결과가 없습니다." and stop.
+If 0 candidates → output: "관련 회상 결과가 없습니다." and stop.
 
-### Stage 3: LLM Ranking with Reasons
+### Stage 3: Local Ranking with Reasons
 
-This is the new stage in v0.3. For each candidate, you (Claude) read its **frontmatter only** (not the full body) and produce a structured ranking.
+This is the new stage in v0.3. Prefer the helper's `--mode ranked` path, which
+scores candidates locally and returns `whyMatched` explanations. For manual fallback,
+read candidate frontmatter only before choosing top results.
 
 **Why frontmatter only**: Saves tokens. Frontmatter has type/topic/services/related_docs/key_decisions/failed_attempts — enough for ranking. Full bodies are read only for top-5 in Stage 4.
 
-#### Cost notice (v0.4.1 — first ranked recall in a session)
+#### Ranked mode
 
-If this is the first `mode: ranked` invocation in the current Claude Code session, briefly notify the user one time:
-
-```
-ℹ️ ranked recall은 Anthropic API 호출이 필요합니다 (본인 API 키 사용).
-   호출당 약 $0.012–0.020 (Sonnet 기준). grep 모드는 무료입니다.
-   비용을 피하려면 다음번엔 mode: grep을 명시하세요.
-```
-
-After the first notice, do NOT repeat it within the same session. If `mode` is unspecified, default to `grep` (the offline path) — promote `ranked` only when the user explicitly asks for higher recall quality OR when grep returns 0 candidates.
-
-This is a soft cost-disclosure, not a confirmation gate. Users running automated flows (e.g. `/mnemo-vault:eval`) should not be blocked by the notice.
+`mode: ranked` is local and offline in the shipped helper path. If `mode` is unspecified, default to `grep`; promote `ranked` when the user explicitly asks for higher recall quality or when grep returns too many weak candidates.
 
 **Procedure**:
 
@@ -146,9 +138,9 @@ This is a soft cost-disclosure, not a confirmation gate. Users running automated
 ]
 ```
 
-3. **You internally rank these candidates** based on:
+3. **Rank these candidates** based on:
    - **Lexical match strength** — how directly the candidate's topic/services/decisions reference the query terms
-   - **Semantic relevance** — does this answer what the user is actually asking, even if exact terms differ
+   - **Path/frontmatter relevance** — type, topic, services, and related docs matching the query terms
    - **Recency** — newer is slightly preferred for "current state" queries
    - **Type match** — if query implies a type, matching type ranks higher
    - **Negative case** — if no candidate truly matches, return empty with "관련 결과 없음"
@@ -273,29 +265,27 @@ Use the appropriate template based on the recalled type and the user's current i
 
 ---
 
-## Helper Command (optional)
+## Helper Command
 
-For complex queries or when you want to delegate ranking to a separate agent context:
+Use the shipped helper for normal recall:
 
 ```bash
-node scripts/recall-rank.mjs \
-  --vault "$OBSIDIAN_VAULT" \
-  --query "<query>" \
-  --candidates-file "<candidates.json>" \
-  --top-k 5
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/vault-ops.mjs" \
+  recall --query "<query>" --mode ranked
 ```
 
-This script (to be added in v0.3 or v0.4) will perform ranking via a sub-agent call. For now, the inline procedure above is faster.
+Use `--mode grep` for the fastest deterministic baseline and `--mode catalog` when
+you only want session-catalog matches.
 
 ---
 
 ## Performance Notes
 
 - Stage 1 + 2: < 200ms (deterministic shell)
-- Stage 3: ~1-3s (LLM ranking on 20 candidates' frontmatter, ~3KB)
+- Stage 3: < 200ms local weighted ranking on candidates
 - Stage 4: ~500ms (read 5 files)
 - Total: ~2-4s per recall
 
-Token cost per recall: ~3-5K input + ~500 output = ~$0.012-0.020 (Claude Sonnet).
+Token/API cost per helper recall: $0. Ranked mode runs offline.
 
 This is well under the cost of the user manually re-deriving the answer (which would burn 20-30K tokens reading code).

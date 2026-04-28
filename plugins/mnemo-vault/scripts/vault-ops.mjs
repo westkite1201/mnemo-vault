@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   basenameWithoutExtension,
   catalogPath,
@@ -17,6 +18,7 @@ import {
 } from "./vault-core.mjs";
 
 const args = parseArgs(process.argv.slice(2));
+const scriptDir = dirname(fileURLToPath(import.meta.url));
 
 main().catch((error) => {
   printJson({
@@ -76,6 +78,9 @@ function parseArgs(argv) {
     tags: [],
     relatedDocs: [],
     services: [],
+    mode: "grep",
+    projectRoot: "",
+    includeEvidence: true,
   };
 
   const startIndex = argv[0] === "vault" ? 2 : 1;
@@ -101,6 +106,9 @@ function parseArgs(argv) {
     else if (arg === "--tag") parsed.tags.push(argv[++index] || "");
     else if (arg === "--related-doc") parsed.relatedDocs.push(argv[++index] || "");
     else if (arg === "--service") parsed.services.push(argv[++index] || "");
+    else if (arg === "--mode") parsed.mode = argv[++index] || "grep";
+    else if (arg === "--project-root") parsed.projectRoot = argv[++index] || "";
+    else if (arg === "--no-evidence") parsed.includeEvidence = false;
     else throw new Error(`unknown argument: ${arg}`);
   }
 
@@ -110,6 +118,9 @@ function parseArgs(argv) {
 async function recall() {
   const query = String(args.query || "").trim();
   if (!query) throw new Error("--query is required");
+  if (!["grep", "catalog", "ranked"].includes(args.mode)) {
+    throw new Error("--mode must be grep, catalog, or ranked");
+  }
   const vault = await resolveManagedVault({ allowIncomplete: true });
   if (!vault.ok) return vault;
 
@@ -121,7 +132,19 @@ async function recall() {
     ? scoreCatalogEntries(catalog.sessions || [], keywords)
     : [];
 
-  // --- Step 2: Full vault walk (always runs) ---
+  if (args.mode === "catalog") {
+    return {
+      status: "ok",
+      action: "recall",
+      query,
+      mode: args.mode,
+      source: "catalog",
+      results: catalogResults.slice(0, 10).map(buildCatalogOnlyResult),
+      guidance: catalogResults.length === 0 ? ["No catalog matches. Try --mode grep or run restore-history first."] : [],
+    };
+  }
+
+  // --- Step 2: Full vault walk (always runs for grep/ranked) ---
   const files = await collectMarkdownFiles(vault.vaultPath);
   const results = [];
 
@@ -165,16 +188,21 @@ async function recall() {
     }
   }
 
-  results.sort((left, right) => {
-    if (right.score !== left.score) return right.score - left.score;
-    return right.modifiedAt.localeCompare(left.modifiedAt);
-  });
+  if (args.mode === "ranked") {
+    applyLocalRankedScoring(results, keywords, query);
+  } else {
+    results.sort((left, right) => {
+      if (right.score !== left.score) return right.score - left.score;
+      return right.modifiedAt.localeCompare(left.modifiedAt);
+    });
+  }
 
   return {
     status: "ok",
     action: "recall",
     query,
-    source: "vault-walk",
+    mode: args.mode,
+    source: args.mode === "ranked" ? "local-ranked" : "vault-walk",
     results: results.slice(0, 10),
     guidance: results.length === 0 ? ["Run the setup skill if the vault is empty or not configured."] : [],
   };
@@ -188,8 +216,9 @@ async function sessionSave() {
   if (!topic) throw new Error("--topic is required");
   const categoryName = mapWorkCategory(args.category || "세션기록");
   const noteType = args.type || typeFromCategory(categoryName);
-  const details = await resolveTextInput(args.detail, args.detailFile);
+  const rawDetails = await resolveTextInput(args.detail, args.detailFile);
   const title = topic;
+  const evidence = args.includeEvidence ? collectProjectEvidence(args.projectRoot || process.env.MNEMO_VAULT_PROJECT_ROOT || process.env.PWD || process.cwd()) : emptyEvidence();
 
   const autoRelated = await searchRelatedDocs(vault.vaultPath, topic, args.tags);
   const allRelatedDocs = uniqueValues([
@@ -197,12 +226,13 @@ async function sessionSave() {
     ...autoRelated,
   ]);
 
-  const noteBody = renderSessionNote({
+  const redactor = await loadRedactor();
+  const noteInput = redactSessionInput(redactor, {
     title,
     topic,
     category: categoryName,
     type: noteType,
-    details,
+    details: rawDetails,
     decisions: uniqueValues(args.decisions),
     nextSteps: uniqueValues(args.nextSteps),
     files: uniqueValues(args.files),
@@ -210,12 +240,18 @@ async function sessionSave() {
     tags: uniqueValues(args.tags),
     services: uniqueValues(args.services),
     relatedDocs: allRelatedDocs,
+    evidence,
   });
+  const noteBody = renderSessionNote({
+    ...noteInput,
+    redaction: redactor.summary(),
+  });
+  const redactionSummary = redactor.summary();
   const preExistingGit = inspectGitRepository(vault.vaultPath);
   const reserved = await reserveDatedMarkdownTarget(
     vault.vaultPath,
     `작업기록/${categoryName}`,
-    topic,
+    noteInput.topic,
     extractStatusPaths(preExistingGit.status)
   );
   await writeReservedMarkdownTarget(reserved, noteBody);
@@ -226,14 +262,19 @@ async function sessionSave() {
           committed: false,
           reason: `skipped commit because pre-existing git changes make session-save ambiguous: ${preExistingGit.status.join(", ")}`,
         }
-      : await maybeCommitPaths(vault.vaultPath, [reserved.relativePath], args.commitMessage || `docs: ${categoryName} - ${topic}`);
+      : await maybeCommitPaths(vault.vaultPath, [reserved.relativePath], args.commitMessage || `docs: ${categoryName} - ${noteInput.topic}`);
 
   return {
     status: "ok",
     action: "session-save",
-    topic,
+    topic: noteInput.topic,
     type: noteType,
-    relatedDocs: allRelatedDocs,
+    relatedDocs: noteInput.relatedDocs,
+    redaction: redactionSummary,
+    evidence: {
+      gitAvailable: evidence.gitAvailable,
+      diffTruncated: evidence.diffTruncated,
+    },
     relativePath: reserved.relativePath,
     git,
   };
@@ -578,6 +619,46 @@ function extractTypeFromFrontmatter(content) {
   return match ? match[1].trim() : null;
 }
 
+function applyLocalRankedScoring(results, keywords, query) {
+  const phrase = query.trim().toLowerCase();
+  for (const result of results) {
+    const haystack = [
+      result.path,
+      result.category,
+      result.type || "",
+      result.excerpt,
+    ].join("\n").toLowerCase();
+    let score = 0;
+    if (phrase && haystack.includes(phrase)) score += 12;
+    for (const keyword of keywords) {
+      if (!keyword) continue;
+      if (result.path.toLowerCase().includes(keyword)) score += 7;
+      if ((result.type || "").toLowerCase().includes(keyword)) score += 5;
+      if (result.category.toLowerCase().includes(keyword)) score += 4;
+      if (result.excerpt.toLowerCase().includes(keyword)) score += 3;
+    }
+    result.score = Math.max(result.score || 0, score);
+    result.whyMatched = buildWhyMatched(result, keywords, phrase);
+  }
+  results.sort((left, right) => {
+    if (right.score !== left.score) return right.score - left.score;
+    return right.modifiedAt.localeCompare(left.modifiedAt);
+  });
+}
+
+function buildWhyMatched(result, keywords, phrase) {
+  const reasons = [];
+  const lowerPath = result.path.toLowerCase();
+  const lowerExcerpt = result.excerpt.toLowerCase();
+  if (phrase && lowerExcerpt.includes(phrase)) reasons.push("exact phrase in excerpt");
+  const pathHits = keywords.filter((keyword) => lowerPath.includes(keyword));
+  if (pathHits.length > 0) reasons.push(`path contains ${pathHits.slice(0, 3).join(", ")}`);
+  const excerptHits = keywords.filter((keyword) => lowerExcerpt.includes(keyword));
+  if (excerptHits.length > 0) reasons.push(`excerpt contains ${excerptHits.slice(0, 3).join(", ")}`);
+  if (result.type) reasons.push(`type: ${result.type}`);
+  return reasons.slice(0, 3).join("; ") || "ranked by local keyword relevance";
+}
+
 async function searchRelatedDocs(vaultPath, topic, tagInput, maxResults = 5) {
   const keywords = uniqueValues(
     [...topic.split(/\s+/), ...(Array.isArray(tagInput) ? tagInput : [])]
@@ -611,7 +692,7 @@ async function searchRelatedDocs(vaultPath, topic, tagInput, maxResults = 5) {
   return scored.slice(0, maxResults).map((r) => r.relativePath);
 }
 
-function renderSessionNote({ title, topic, category, type, details, decisions, nextSteps, files, participants, tags, services, relatedDocs }) {
+function renderSessionNote({ title, topic, category, type, details, decisions, nextSteps, files, participants, tags, services, relatedDocs, evidence, redaction }) {
   const timestamp = new Date().toISOString();
   const participantText = participants.length > 0 ? participants.join(", ") : "Codex, User";
   const tagText = tags.length > 0 ? tags.join(", ") : "";
@@ -629,6 +710,11 @@ participants: [${participantText}]
 services: [${serviceText}]
 tags: [${tagText}]
 related_docs: [${relatedDocText}]
+redacted_count: ${redaction.redactedCount}
+redacted_categories: [${redaction.redactedCategories.join(", ")}]
+redaction_skipped: ${redaction.redactionSkipped}
+git_unavailable: ${evidence.gitAvailable ? "false" : "true"}
+diff_truncated: ${evidence.diffTruncated ? "true" : "false"}
 status: done
 ---
 
@@ -637,6 +723,10 @@ status: done
 ## Summary
 
 ${details || "Session summary recorded by mnemo-vault."}
+
+## Code Evidence
+
+${renderEvidence(evidence)}
 
 ## Decisions
 
@@ -654,6 +744,34 @@ ${nextSteps.length > 0 ? nextSteps.map((item) => `- [ ] ${item}`).join("\n") : "
 
 ${relatedWikiLinks}
 `;
+}
+
+function renderEvidence(evidence) {
+  if (!evidence.gitAvailable) {
+    return "- Git repository not available for the project root.";
+  }
+  const sections = [];
+  if (evidence.status.length > 0) {
+    sections.push(["### Working Tree", fenced("text", evidence.status.join("\n"))].join("\n\n"));
+  }
+  if (evidence.numstat.length > 0) {
+    sections.push(["### Changed Files", fenced("text", evidence.numstat.join("\n"))].join("\n\n"));
+  }
+  if (evidence.untracked.length > 0) {
+    sections.push(["### Untracked Files", evidence.untracked.map((file) => `- ${file}`).join("\n")].join("\n\n"));
+  }
+  if (evidence.recentCommits.length > 0) {
+    sections.push(["### Recent Commits", evidence.recentCommits.map((commit) => `- ${commit}`).join("\n")].join("\n\n"));
+  }
+  if (evidence.diffExcerpt) {
+    sections.push(["### Diff Excerpt", fenced("diff", evidence.diffExcerpt)].join("\n\n"));
+    if (evidence.diffTruncated) sections.push("Diff excerpt truncated to 300 lines.");
+  }
+  return sections.length > 0 ? sections.join("\n\n") : "- No git changes detected.";
+}
+
+function fenced(language, value) {
+  return `\`\`\`${language}\n${value}\n\`\`\``;
 }
 
 function renderGenericNote({ title, body, tags, category, type, services, relatedDocs }) {
@@ -748,6 +866,143 @@ async function resolveTextInput(text, filePath) {
   return text || "";
 }
 
+async function loadRedactor() {
+  const candidatePaths = uniqueValues([
+    join(scriptDir, "..", "config", "redaction-rules.json"),
+    join(scriptDir, "..", "..", "..", "config", "redaction-rules.json"),
+    process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, "config", "redaction-rules.json") : "",
+  ].filter(Boolean));
+  for (const rulesPath of candidatePaths) {
+    if (!(await pathExists(rulesPath))) continue;
+    try {
+      const parsed = JSON.parse(await readFile(rulesPath, "utf8"));
+      return createRedactor(parsed.rules || [], rulesPath);
+    } catch {
+      return createRedactor([], rulesPath, "invalid redaction rules json");
+    }
+  }
+  return createRedactor([], "", "redaction rules not found");
+}
+
+function createRedactor(rules, rulesPath = "", warning = "") {
+  const compiled = [];
+  const stats = {
+    rulesPath,
+    warning,
+    redactedCount: 0,
+    redactedCategories: new Set(),
+    redactionSkipped: 0,
+    appliedRules: new Map(),
+  };
+
+  for (const rule of rules) {
+    try {
+      compiled.push({
+        ...rule,
+        regex: new RegExp(rule.pattern, "g"),
+        shouldApply: rule.auto_apply === true,
+      });
+    } catch {
+      stats.redactionSkipped += 1;
+    }
+  }
+
+  return {
+    apply(value) {
+      let text = String(value || "");
+      for (const rule of compiled) {
+        const matches = text.match(rule.regex);
+        if (!matches || matches.length === 0) continue;
+        if (!rule.shouldApply) {
+          stats.redactionSkipped += matches.length;
+          continue;
+        }
+        text = text.replace(rule.regex, rule.mask || `<REDACTED:${rule.id || "secret"}>`);
+        stats.redactedCount += matches.length;
+        if (rule.category) stats.redactedCategories.add(rule.category);
+        const key = rule.id || rule.category || "unknown";
+        stats.appliedRules.set(key, (stats.appliedRules.get(key) || 0) + matches.length);
+      }
+      return text;
+    },
+    summary() {
+      return {
+        rulesPath: stats.rulesPath,
+        warning: stats.warning,
+        redactedCount: stats.redactedCount,
+        redactedCategories: [...stats.redactedCategories].sort(),
+        redactionSkipped: stats.redactionSkipped,
+        appliedRules: [...stats.appliedRules.entries()].map(([ruleId, count]) => ({ ruleId, count })),
+      };
+    },
+  };
+}
+
+function redactSessionInput(redactor, input) {
+  return {
+    ...input,
+    title: redactor.apply(input.title),
+    topic: redactor.apply(input.topic),
+    details: redactor.apply(input.details),
+    decisions: input.decisions.map((item) => redactor.apply(item)),
+    nextSteps: input.nextSteps.map((item) => redactor.apply(item)),
+    files: input.files.map((item) => redactor.apply(item)),
+    participants: input.participants.map((item) => redactor.apply(item)),
+    tags: input.tags.map((item) => redactor.apply(item)),
+    services: input.services.map((item) => redactor.apply(item)),
+    relatedDocs: input.relatedDocs.map((item) => redactor.apply(item)),
+    evidence: redactEvidence(redactor, input.evidence),
+  };
+}
+
+function redactEvidence(redactor, evidence) {
+  return {
+    ...evidence,
+    status: evidence.status.map((line) => redactor.apply(line)),
+    numstat: evidence.numstat.map((line) => redactor.apply(line)),
+    untracked: evidence.untracked.map((line) => redactor.apply(line)),
+    recentCommits: evidence.recentCommits.map((line) => redactor.apply(line)),
+    diffExcerpt: redactor.apply(evidence.diffExcerpt),
+  };
+}
+
+function collectProjectEvidence(projectRoot) {
+  const root = resolve(projectRoot || process.cwd());
+  if (!commandExists("git")) return emptyEvidence();
+  const repoCheck = run("git", ["-C", root, "rev-parse", "--show-toplevel"]);
+  if (repoCheck.status !== 0) return emptyEvidence();
+  const repoRoot = repoCheck.stdout.trim() || root;
+  const numstat = run("git", ["-C", repoRoot, "diff", "HEAD", "--numstat"]).stdout.trim().split("\n").filter(Boolean);
+  const rawDiff = run("git", ["-C", repoRoot, "diff", "HEAD"]).stdout;
+  const diffLines = rawDiff.split("\n");
+  const untracked = run("git", ["-C", repoRoot, "ls-files", "--others", "--exclude-standard"]).stdout.trim().split("\n").filter(Boolean);
+  const recentCommits = run("git", ["-C", repoRoot, "log", "--since=1 hour ago", "--format=%h %s"]).stdout.trim().split("\n").filter(Boolean);
+  const status = run("git", ["-C", repoRoot, "status", "--short"]).stdout.trim().split("\n").filter(Boolean);
+  return {
+    gitAvailable: true,
+    repoRoot,
+    status,
+    numstat,
+    untracked,
+    recentCommits,
+    diffExcerpt: diffLines.slice(0, 300).join("\n").trim(),
+    diffTruncated: diffLines.length > 300,
+  };
+}
+
+function emptyEvidence() {
+  return {
+    gitAvailable: false,
+    repoRoot: "",
+    status: [],
+    numstat: [],
+    untracked: [],
+    recentCommits: [],
+    diffExcerpt: "",
+    diffTruncated: false,
+  };
+}
+
 function normalizeAddTarget(setupState, relativeDir, category) {
   if (relativeDir) return normalizeVaultRelativePath(relativeDir);
   if (category) return `작업기록/${mapWorkCategory(category)}`;
@@ -827,7 +1082,7 @@ function inspectGitRepository(vaultPath, allowedRelativePaths = []) {
   if (repoCheck.status !== 0) {
     return { available: true, isGitRepo: false, unsafePaths: [], status: [] };
   }
-  const status = run("git", ["-C", vaultPath, "status", "--porcelain=v1", "--untracked-files=all"]);
+  const status = run("git", ["-C", vaultPath, "-c", "core.quotepath=false", "status", "--porcelain=v1", "--untracked-files=all"]);
   const unsafePaths = collectUnsafeGitPaths(status.stdout, allowedRelativePaths);
   return {
     available: true,

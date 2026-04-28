@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -85,13 +85,14 @@ test("hook script returns noop json without vault and reminder json with valid s
 
     const vaultPath = join(fixture.root, "vault");
     await mkdir(join(vaultPath, ".mnemo-vault"), { recursive: true });
+    const vaultRealPath = await realpath(vaultPath);
     await writeFile(
       join(vaultPath, ".mnemo-vault", "setup-state.json"),
       `${JSON.stringify(
         {
           schema: "mnemo-vault/setup-state/v1",
           status: "complete",
-          vaultRealPath: vaultPath,
+          vaultRealPath,
         },
         null,
         2

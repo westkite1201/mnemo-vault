@@ -45,10 +45,10 @@
 > ## ⚠️ 설치 전 꼭 읽으세요
 >
 > **시크릿 누출 위험**
-> `session-save`는 `git diff`와 도구 출력을 자동 캡처합니다. 여기엔 API 키 / DB 비밀번호 / 개인정보가 자주 섞입니다. Mnemo-vault는 24개 redaction 규칙 + `_private/` 격리를 제공하지만, **첫 사용 전 반드시 [`config/PRIVACY.md`](config/PRIVACY.md)를 읽으세요**. vault를 공개 저장소에 push하기 전엔 한 번 감사할 것.
+> `session-save`는 `git diff`와 도구 출력을 자동 캡처합니다. 여기엔 API 키 / DB 비밀번호 / 개인정보가 자주 섞입니다. Mnemo-vault는 24개 bundled redaction 규칙과 redaction metadata를 제공하지만, **첫 사용 전 반드시 [`config/PRIVACY.md`](config/PRIVACY.md)를 읽으세요**. vault를 공개 저장소에 push하기 전엔 한 번 감사할 것.
 >
-> **API 비용 (본인 계정 부담)**
-> `recall --mode ranked` 및 `eval --mode ranked`는 **본인 Anthropic API 키**로 호출됩니다 — 비용은 본인 계정에 청구됩니다. ranked recall 1회당 약 `$0.012–0.020` (Sonnet 기준). `grep`과 `catalog` 모드는 무료 / 오프라인.
+> **기본 오프라인 동작**
+> `grep`, `catalog`, `ranked` recall/eval 모드는 Node.js와 Git만으로 로컬 실행됩니다. 현재 helper 경로에서는 Anthropic API 키가 필요 없습니다.
 >
 > **플랫폼 지원**
 > 주로 **macOS** (Apple Silicon + Intel)에서 검증됨. Windows / Linux 경로도 존재하지만 **실험적** — 깨지면 이슈 등록 부탁.
@@ -56,7 +56,7 @@
 **Mnemo-vault는 Claude Code / Codex를 무한한 기억력을 가진 에이전트로 탈바꿈시킵니다.**
 
 AI 코딩 에이전트들은 영리하지만 기억력이 짧습니다. Mnemo-vault는 Obsidian 볼트를 직접 통합해 이 간극을 메웁니다.
-**자동 분석 셋업 → 증거 기반(evidence-backed) 세션 기록 → LLM 랭킹 회상**의 풀 라이프사이클을 제공하며,
+**자동 분석 셋업 → 증거 기반(evidence-backed) 세션 기록 → ranked 회상**의 풀 라이프사이클을 제공하며,
 시크릿이 vault에 박히지 않도록 자동 redaction까지 갖췄습니다.
 
 > **이름의 유래**: *Mnemo*(그리스어 Μνήμη — 기억의 여신) + *Vault*(보관소).
@@ -71,9 +71,9 @@ AI 코딩 에이전트들은 영리하지만 기억력이 짧습니다. Mnemo-va
 | 문제 | 발생 상황 | v0.4의 해결책 |
 | :--- | :--- | :--- |
 | **기억 상실** | 지난주 의사결정의 **이유**를 잊어버림 | `session-save`가 git diff + **검토했던 대안 + 실패한 시도 + 미해결 리스크**까지 캡처 |
-| **컨텍스트 유실** | 매번 같은 맥락을 복사/붙여넣기 | `recall`이 grep + catalog + **Claude LLM ranking** 3-stage로 의미 회상 (임베딩 불필요) |
+| **컨텍스트 유실** | 매번 같은 맥락을 복사/붙여넣기 | `recall`이 grep + catalog + 로컬 weighted ranking 3-stage로 의미 회상 (임베딩 불필요) |
 | **회상 품질 미측정** | "써보면 좋다"는 vibes-based 평가만 가능 | `eval` 명령으로 **precision@5 / recall@5 / MRR** 정량 측정 (30 gold queries) |
-| **시크릿 누출 위험** | git diff 자동 저장 = API 키도 그대로 vault에 박힘 | **24개 정규식 + 3단 confidence 정책**으로 자동 마스킹 + `_private/` 격리 |
+| **시크릿 누출 위험** | git diff 자동 저장 = API 키도 그대로 vault에 박힘 | **24개 bundled 정규식**으로 고신뢰 시크릿 자동 마스킹 + redaction metadata 기록 |
 | **메모리 노이즈 누적** | 시간 지나면 중복 / 깨진 링크 / stale 노트 누적 | `hygiene` 명령으로 duplicates / broken links / stale 정리 (archive only) |
 | **셋업 마찰** | 처음부터 깔끔한 폴더 구조 만들기 어려움 | **자동 분석** (project_type 3-way) + 1번 확인으로 끝 |
 
@@ -155,7 +155,7 @@ $mnemo-vault-recall vault layout 결정
 | 단계 | 동작 | 핵심 명령 |
 | :--- | :--- | :--- |
 | **초기화** | 자동 분석으로 프로젝트 정체성 파악 → 맞춤 볼트 트리 | `setup` (auto-analysis + vault-architect) |
-| **작업** | 코딩 중 과거 의사결정/실패/리스크를 LLM 랭킹으로 회상 | `recall` (3-stage hybrid) |
+| **작업** | 코딩 중 과거 의사결정/실패/리스크를 ranked 로컬 검색으로 회상 | `recall` (3-stage hybrid) |
 | **기록** | 세션 종료 시 git diff + 의사결정 + 실패 + 리스크 자동 캡처 | `session-save` (evidence-backed + auto-redaction) |
 | **검증** | 회상 품질, 메모리 시스템 건강도 정량 측정 | `eval`, `health` |
 | **위생** | 중복 / 깨진 링크 / stale 노트 자동 정리 | `hygiene` |
@@ -171,7 +171,7 @@ $mnemo-vault-recall vault layout 결정
 | :--- | :--- | :--- |
 | `/mnemo-vault:setup` | **초기화** | 자동 분석 + vault-architect로 맞춤 볼트 생성 |
 | `/mnemo-vault:session-save` | **기록** | git diff + 의사결정 + 실패 + 리스크 + auto-redaction까지 캡처 |
-| `/mnemo-vault:recall <검색어>` | **회상** | 3-stage 하이브리드 (grep + catalog + LLM ranking) |
+| `/mnemo-vault:recall <검색어>` | **회상** | 3-stage 하이브리드 (grep + catalog + local ranking) |
 | `/mnemo-vault:eval` | **평가 (v0.3)** | 30개 gold queries로 precision/recall/MRR 측정 |
 | `/mnemo-vault:health` | **진단 (v0.3)** | 9개 항목 자동 점검 + safe auto-fix |
 | `/mnemo-vault:hygiene` | **위생 (v0.4)** | duplicates / broken links / stale 정리 (삭제 X, archive only) |
@@ -201,17 +201,16 @@ Codex에서는 자연어 또는 `$mnemo-vault-<skill>` 형식으로 호출합니
 `session-save`는 git diff와 도구 출력을 자동 캡처합니다. 여기엔 **API 키, DB 비밀번호, 개인정보가 자주 섞입니다.**
 한 번 vault에 박히면 git push로 영구 노출 위험.
 
-**3단 방어선**:
+**현재 shipped 방어선**:
 
 ```
 [1] config/redaction-rules.json — 24개 정규식 자동 마스킹
-    └─ confidence ≥ 0.9 (OpenAI/AWS/JWT/PEM 등)  → 자동
-    └─ confidence 0.7~0.9 (전화번호/SSH/IP 등)    → 사용자 확인
-    └─ confidence < 0.7 (UUID 등)               → 보존
+    └─ auto_apply: true   → 노트 작성 전 치환
+    └─ auto_apply: false  → redaction_skipped로 카운트하고 감사 대상으로 남김
 
-[2] session-save Step 2.5 — 패턴 발견 시 사전 승인 + redacted_count 메타
+[2] session-save Step 2.5 — helper가 redacted_count / redacted_categories / redaction_skipped metadata 강제 기록
 
-[3] _private/ 폴더 격리 — gitignore + Obsidian 검색 제외
+[3] _private/ 폴더 격리 — 문서화된 수동 패턴. 자동 라우팅은 v0.5 후보
 ```
 
 [`config/PRIVACY.md`](config/PRIVACY.md)에 회복 절차 (이미 박힌 시크릿 처리), false-positive 가이드,
@@ -229,7 +228,7 @@ node qa/recall-eval/eval.mjs --vault "$OBSIDIAN_VAULT" --mode ranked
 
 - **30개 gold queries** ([`qa/recall-eval/gold-queries.json`](qa/recall-eval/gold-queries.json))
   — exact-match-decision / troubleshooting-recall / time-bounded / vague-question 등 30개 카테고리 균형 분포
-- **3가지 모드 비교**: `grep` (baseline) / `catalog` (메타) / `ranked` (Claude LLM 랭킹)
+- **3가지 모드 비교**: `grep` (baseline) / `catalog` (메타) / `ranked` (로컬 weighted ranking)
 - **메트릭**: precision@5, recall@5, MRR, pass_rate, 카테고리별 분해
 - 빈 vault baseline: 13.3% (negative case 4개만 통과). 실 vault 목표: ranked 60~80%
 
@@ -243,7 +242,6 @@ node qa/recall-eval/eval.mjs --vault "$OBSIDIAN_VAULT" --mode ranked
 - **Git** (Codex repo-local hooks + 선택적 vault sync)
 - **Obsidian Desktop App** (preflight에서 감지/설치 안내)
 - 프로젝트별 **Obsidian Vault 경로** (`OBSIDIAN_VAULT` 환경변수 또는 setup이 생성)
-- **Anthropic API 키** (ranked recall + eval ranked 모드 사용 시. grep/catalog 모드는 불필요)
 
 ---
 
@@ -259,7 +257,7 @@ mnemo-vault/
 ├── hooks/                            # SessionStart/Stop hook
 ├── config/                           # 🆕 v0.4
 │   ├── redaction-rules.json          # 24개 시크릿 패턴
-│   └── PRIVACY.md                    # 3단 방어선 가이드
+│   └── PRIVACY.md                    # redaction + 사고 회복 가이드
 ├── qa/                               # 🆕 v0.3
 │   └── recall-eval/                  # 30 gold queries + eval engine
 ├── plugins/mnemo-vault/              # Codex 플러그인 surface
@@ -319,7 +317,7 @@ Codex 전용:
 
 | 날짜 | PR | 요약 |
 |------|-----|------|
-| 2026-04-28 | [v0.4.1 ship-readiness 패치](docs/pr/2026-04-28-v0.4.1-hardening.md) | README 경고 배너, setup Privacy 동의 단계, recall ranked 비용 공시, CONTRIBUTING + Issue 템플릿 |
+| 2026-04-28 | [v0.4.1 ship-readiness 패치](docs/pr/2026-04-28-v0.4.1-hardening.md) | README 경고 배너, setup Privacy 동의 단계, offline ranked recall 안내, CONTRIBUTING + Issue 템플릿 |
 | 2026-04-28 | [백업 파일 정리 + vault-manager skill rename](docs/pr/2026-04-28-cleanup-backups.md) | `.original.md` 백업본 `_archive/`로 이동, `obsidian-vault-manager` → `vault-manager` rename |
 | 2026-04-28 | [LICENSE 파일 추가 (MIT + dual copyright)](docs/pr/2026-04-28-license-setup.md) | MIT 본문 + 현재 저자(SeoyeonKim) + 원본 저자(hongdangmoo49) dual copyright |
 | 2026-04-28 | [Mnemo-vault 리브랜드 + v0.4 마개조 초도 커밋](docs/pr/2026-04-28-mnemo-vault-rebrand.md) | `oh-my-obsidian` → `mnemo-vault` 전면 리브랜드 + v0.2~v0.4 마개조 결과물 첫 push |

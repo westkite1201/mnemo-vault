@@ -7,7 +7,7 @@ description: >
   Triggers: vault, 볼트, 문서 정리, 분류, organize vault, add document, 정리해, vault structure,
   vault 관리, 볼트 구조, 카테고리, 폴더 정리, 문서 추가, organize, categorize, knowledge base,
   지식 베이스, 노트 정리
-version: 0.1.0
+version: 0.4.1
 allowed-tools:
   - Bash
   - Read
