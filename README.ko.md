@@ -36,11 +36,22 @@
   <a href="#-회상-품질-평가-v03">평가</a>
 </p>
 
-> **🧠 Mnemo-vault — v0.4**
+> **🧠 Mnemo-vault — v0.4.1**
 > 원본 [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)에서 포크하여
 > **Mnemo-vault**로 리브랜드한 버전입니다. 셋업 마찰 제거(v0.2),
 > ranked recall + 평가 하네스(v0.3), redaction + hygiene(v0.4)을 추가했습니다.
 > 변경 내역 전체는 [`MOD-NOTES.md`](MOD-NOTES.md) 참고.
+
+> ## ⚠️ 설치 전 꼭 읽으세요
+>
+> **시크릿 누출 위험**
+> `session-save`는 `git diff`와 도구 출력을 자동 캡처합니다. 여기엔 API 키 / DB 비밀번호 / 개인정보가 자주 섞입니다. Mnemo-vault는 24개 redaction 규칙 + `_private/` 격리를 제공하지만, **첫 사용 전 반드시 [`config/PRIVACY.md`](config/PRIVACY.md)를 읽으세요**. vault를 공개 저장소에 push하기 전엔 한 번 감사할 것.
+>
+> **API 비용 (본인 계정 부담)**
+> `recall --mode ranked` 및 `eval --mode ranked`는 **본인 Anthropic API 키**로 호출됩니다 — 비용은 본인 계정에 청구됩니다. ranked recall 1회당 약 `$0.012–0.020` (Sonnet 기준). `grep`과 `catalog` 모드는 무료 / 오프라인.
+>
+> **플랫폼 지원**
+> 주로 **macOS** (Apple Silicon + Intel)에서 검증됨. Windows / Linux 경로도 존재하지만 **실험적** — 깨지면 이슈 등록 부탁.
 
 **Mnemo-vault는 Claude Code / Codex를 무한한 기억력을 가진 에이전트로 탈바꿈시킵니다.**
 
@@ -308,6 +319,7 @@ Codex 전용:
 
 | 날짜 | PR | 요약 |
 |------|-----|------|
+| 2026-04-28 | [v0.4.1 ship-readiness 패치](docs/pr/2026-04-28-v0.4.1-hardening.md) | README 경고 배너, setup Privacy 동의 단계, recall ranked 비용 공시, CONTRIBUTING + Issue 템플릿 |
 | 2026-04-28 | [백업 파일 정리 + vault-manager skill rename](docs/pr/2026-04-28-cleanup-backups.md) | `.original.md` 백업본 `_archive/`로 이동, `obsidian-vault-manager` → `vault-manager` rename |
 | 2026-04-28 | [LICENSE 파일 추가 (MIT + dual copyright)](docs/pr/2026-04-28-license-setup.md) | MIT 본문 + 현재 저자(SeoyeonKim) + 원본 저자(hongdangmoo49) dual copyright |
 | 2026-04-28 | [Mnemo-vault 리브랜드 + v0.4 마개조 초도 커밋](docs/pr/2026-04-28-mnemo-vault-rebrand.md) | `oh-my-obsidian` → `mnemo-vault` 전면 리브랜드 + v0.2~v0.4 마개조 결과물 첫 push |

@@ -36,10 +36,21 @@
   <a href="#-recall-evaluation-v03">Evaluation</a>
 </p>
 
-> **🧠 Mnemo-vault — v0.4**
+> **🧠 Mnemo-vault — v0.4.1**
 > A rebranded fork of [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)
 > with setup-friction removal (v0.2), ranked recall + eval harness (v0.3),
 > and redaction + hygiene (v0.4). Full changelog in [`MOD-NOTES.md`](MOD-NOTES.md).
+
+> ## ⚠️ Before You Install — Read This
+>
+> **Privacy / Secret Leakage Risk**
+> `session-save` auto-captures `git diff` and tool output. These can contain API keys, DB passwords, and PII. Mnemo-vault ships 24 redaction rules + `_private/` quarantine, but **review [`config/PRIVACY.md`](config/PRIVACY.md) before first use**. Never commit your vault publicly without auditing it once.
+>
+> **API Costs (your account, not ours)**
+> `recall --mode ranked` and `eval --mode ranked` call the Anthropic API using **your own API key** — costs are billed to your account, not ours. Approximate: `$0.012–0.020` per ranked recall (Sonnet). `grep` and `catalog` modes are free / offline.
+>
+> **Platform Support**
+> Tested mainly on **macOS** (Apple Silicon + Intel). Windows / Linux paths exist but are **experimental** — file an issue if you hit platform-specific breakage.
 
 **Mnemo-vault transforms Claude Code / Codex into agents with infinite memory.**
 
@@ -306,6 +317,7 @@ See [`MOD-NOTES.md`](MOD-NOTES.md) for full details.
 
 | 날짜 | PR | 요약 |
 |------|-----|------|
+| 2026-04-28 | [v0.4.1 ship-readiness 패치](docs/pr/2026-04-28-v0.4.1-hardening.md) | README 경고 배너, setup Privacy 동의 단계, recall ranked 비용 공시, CONTRIBUTING + Issue 템플릿 |
 | 2026-04-28 | [백업 파일 정리 + vault-manager skill rename](docs/pr/2026-04-28-cleanup-backups.md) | `.original.md` 백업본 `_archive/`로 이동, `obsidian-vault-manager` → `vault-manager` rename |
 | 2026-04-28 | [LICENSE 파일 추가 (MIT + dual copyright)](docs/pr/2026-04-28-license-setup.md) | MIT 본문 + 현재 저자(SeoyeonKim) + 원본 저자(hongdangmoo49) dual copyright |
 | 2026-04-28 | [Mnemo-vault 리브랜드 + v0.4 마개조 초도 커밋](docs/pr/2026-04-28-mnemo-vault-rebrand.md) | `oh-my-obsidian` → `mnemo-vault` 전면 리브랜드 + v0.2~v0.4 마개조 결과물 첫 push |

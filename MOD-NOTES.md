@@ -1,14 +1,15 @@
-# Mnemo-vault — 변경 이력 (v0.2 → v0.4)
+# Mnemo-vault — 변경 이력 (v0.2 → v0.4.1)
 
 > **이 문서는?** Mnemo-vault는 [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)을
 > 포크하여 마개조한 결과물입니다. 본 문서는 **upstream 대비 mnemo-vault가 추가/변경한 모든 것**의 변경 이력입니다.
 >
-> 작업 기간: 2026-04-28 (1일 — v0.2 + v0.3 + v0.4 1세션 압축)
+> 작업 기간: 2026-04-28 (1일 — v0.2 + v0.3 + v0.4 1세션 압축, v0.4.1 hardening 패치 포함)
 > 작업자: westkitedev (with Claude Opus 4.7 + Codex 독립 평가)
 > Upstream Baseline: `hongdangmoo49/oh-my-obsidian` (2026-04-23 기준 main)
 > v0.2 목표: 셋업 마찰 제거 + session-save evidence-backed 격상
 > v0.3 목표: 측정 가능한 회상 — 평가 하네스 + ranked recall + health 진단
 > v0.4 목표: vault 위생 + 시크릿 차단 — hygiene 명령 + redaction rules + **mnemo-vault 리브랜드**
+> v0.4.1 목표: 공식 마켓 제출 직전 ship-readiness — 사용자 동의 / API 비용 공시 / 기여 가이드
 
 ---
 
@@ -28,6 +29,13 @@
 7. **시크릿 redaction 규칙** (24개 패턴 + auto/ask/preserve 3단 정책)
 8. **session-save Step 2.5에 redaction pass 통합** (vault에 시크릿 박힘 차단)
 9. **PRIVACY.md 가이드** (3단 방어선 + `_private/` 폴더 패턴 + 사고 회복 절차)
+
+### v0.4.1 (ship-readiness 패치)
+10. **README 최상단 ⚠️ 경고 배너** (privacy / API 비용 본인 부담 / 플랫폼 지원 명시)
+11. **setup.md Phase 0.5 — Privacy Disclosure 사용자 동의 단계** (`~/.mnemo-vault/privacy-acknowledged.json` 1회 기록)
+12. **recall SKILL Stage 3 — ranked 모드 비용 공시** (세션당 1회, "$0.012-0.020/call, 본인 API 키")
+13. **CONTRIBUTING.md** (best-effort 정책 + PR 워크플로우 + 시크릿 hygiene 가이드)
+14. **GitHub Issue/PR 템플릿** (`.github/ISSUE_TEMPLATE/{bug,feature,security}.md` + `PULL_REQUEST_TEMPLATE.md`)
 
 ---
 
