@@ -210,7 +210,7 @@ Session-save and vault-manager mutations use this order:
   - Source behavior for Codex recall skill.
 - `skills/session-save/SKILL.md`
   - Source behavior for Codex session-save skill.
-- `skills/obsidian-vault-manager/SKILL.md`
+- `skills/vault-manager/SKILL.md`
   - Source behavior for Codex vault manager skill.
 - `scripts/obsidian-app-preflight.mjs`
   - Existing helper. Port behavior into plugin-local Codex script; do not copy

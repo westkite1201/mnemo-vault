@@ -39,7 +39,7 @@ Obsidian vault (git repo) + local file search + Claude Code / Codex plugin
       - Git repo URL
 5. Plugin configures:
      - Vault structure
-     - Skills (recall, session-save, obsidian-vault-manager)
+     - Skills (recall, session-save, vault-manager)
      - Stop hook
      - OBSIDIAN_VAULT env var
 5.5 (Optional) Restore past session history:
@@ -88,7 +88,7 @@ mnemo-vault/
 │   │   └── SKILL.md             # Auto-recall skill
 │   ├── session-save/
 │   │   └── SKILL.md             # Session save skill
-│   └── obsidian-vault-manager/
+│   └── vault-manager/
 │       └── SKILL.md             # Vault management skill
 ├── hooks/
 │   ├── hooks.json               # Hook configuration
@@ -205,7 +205,7 @@ Manage vault: list, add, organize.
 - **Behavior**: Saves current session summary to vault 작업기록/ with structured frontmatter (type, services, related_docs, status) and auto-generated wikilinks to related documents
 - **Tools**: Write, Bash (for git operations), Read, Glob (for related-doc discovery)
 
-#### `obsidian-vault-manager`
+#### `vault-manager`
 - **Trigger**: "vault", "볼트", "문서 정리", "분류", "organize"
 - **Behavior**: Manages vault structure, adds/organizes documents
 - **Tools**: Read, Write, Bash, Glob
@@ -415,7 +415,7 @@ The body section `## 관련 문서` renders these as `[[wikilink]]` for Obsidian
 
 1. Plugin manifest + directory structure
 2. `commands/setup.md` (interactive setup)
-3. Skills (recall, session-save, obsidian-vault-manager)
+3. Skills (recall, session-save, vault-manager)
 4. Hooks (stop hook)
 5. Install scripts (PowerShell + Bash)
 6. Agent (vault-architect)

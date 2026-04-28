@@ -306,6 +306,7 @@ See [`MOD-NOTES.md`](MOD-NOTES.md) for full details.
 
 | 날짜 | PR | 요약 |
 |------|-----|------|
+| 2026-04-28 | [백업 파일 정리 + vault-manager skill rename](docs/pr/2026-04-28-cleanup-backups.md) | `.original.md` 백업본 `_archive/`로 이동, `obsidian-vault-manager` → `vault-manager` rename |
 | 2026-04-28 | [LICENSE 파일 추가 (MIT + dual copyright)](docs/pr/2026-04-28-license-setup.md) | MIT 본문 + 현재 저자(SeoyeonKim) + 원본 저자(hongdangmoo49) dual copyright |
 | 2026-04-28 | [Mnemo-vault 리브랜드 + v0.4 마개조 초도 커밋](docs/pr/2026-04-28-mnemo-vault-rebrand.md) | `oh-my-obsidian` → `mnemo-vault` 전면 리브랜드 + v0.2~v0.4 마개조 결과물 첫 push |
 

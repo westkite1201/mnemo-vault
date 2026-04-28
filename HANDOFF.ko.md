@@ -33,7 +33,7 @@
 2. **핵심 스킬 프롬프트 파일**
    - `skills/recall/SKILL.md` (과거 정보 회상 로직)
    - `skills/session-save/SKILL.md` (작업 기록 저장 로직)
-   - `skills/obsidian-vault-manager/SKILL.md` (문서 정리 로직)
+   - `skills/vault-manager/SKILL.md` (문서 정리 로직)
 3. **Hook 스크립트 작성**
    - `hooks/stop-hook.sh` (세션 종료 시 저장 권고)
 

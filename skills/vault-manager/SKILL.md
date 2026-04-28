@@ -1,5 +1,5 @@
 ---
-name: obsidian-vault-manager
+name: vault-manager
 description: >
   Manage the Obsidian vault structure, organize documents, add new files, and maintain the
   team's knowledge base. Use this skill when the user wants to organize, categorize, or
