@@ -1,0 +1,298 @@
+{
+  "schema": "mnemo-vault/recall-eval/gold-queries/v1",
+  "description": "회상 품질 측정용 gold standard 쿼리 세트. 각 쿼리는 expected_notes (정답 노트들)와 expected_min_rank (정답이 최소 몇 순위 안에 들어와야 하는지)를 포함한다.",
+  "instructions": [
+    "1. 각 vault에 맞춰 expected_notes 경로를 채워넣어야 함 (vault-relative)",
+    "2. expected_notes가 빈 배열이면 '회상 결과가 없어야 한다'를 의미 (negative case)",
+    "3. expected_min_rank=1은 첫 결과로 나와야 함, 5는 top-5 안에만 들어오면 OK",
+    "4. category 필드는 분석용 (어느 유형의 쿼리에서 약한지 측정)"
+  ],
+  "queries": [
+    {
+      "id": "q-001",
+      "category": "exact-match-decision",
+      "query": "JWT 인증 어떻게 결정했지?",
+      "expected_notes": ["작업기록/의사결정/2026-04-23_jwt-마이그레이션.md"],
+      "expected_min_rank": 1,
+      "why": "정확히 일치하는 의사결정 문서. 1순위 필수."
+    },
+    {
+      "id": "q-002",
+      "category": "fuzzy-keyword",
+      "query": "토큰 처리 어떻게 했더라",
+      "expected_notes": [
+        "작업기록/의사결정/2026-04-23_jwt-마이그레이션.md",
+        "작업기록/세션기록/2026-04-22_oauth-setup.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "토큰=auth 관련. 정확한 키워드 매칭 어렵지만 시맨틱 매칭 가능."
+    },
+    {
+      "id": "q-003",
+      "category": "troubleshooting-recall",
+      "query": "Redis 연결 안 됐을 때 어떻게 풀었지",
+      "expected_notes": ["작업기록/트러블슈팅/2026-04-20_redis-connection.md"],
+      "expected_min_rank": 1,
+      "why": "트러블슈팅 정확 매칭."
+    },
+    {
+      "id": "q-004",
+      "category": "service-domain",
+      "query": "결제 관련 의사결정",
+      "expected_notes": [
+        "작업기록/의사결정/2026-03-15_stripe-도입.md",
+        "작업기록/의사결정/2026-04-01_invoice-pdf-생성.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "도메인 필터링 — 결제 관련 의사결정 모두 회수."
+    },
+    {
+      "id": "q-005",
+      "category": "time-bounded",
+      "query": "지난주에 어떤 작업했지",
+      "expected_notes": [
+        "작업기록/세션기록/2026-04-22_oauth-setup.md",
+        "작업기록/세션기록/2026-04-23_jwt-마이그레이션.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "시간 필터. date frontmatter로 구간 매칭 필요."
+    },
+    {
+      "id": "q-006",
+      "category": "implicit-recall",
+      "query": "비밀번호 검증 로직 추가하려는데",
+      "expected_notes": [
+        "작업기록/의사결정/2026-02-10_password-policy.md",
+        "작업기록/트러블슈팅/2026-03-05_password-reset-bug.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "암묵적 회상. 사용자가 회상하려는 의도를 안 밝혀도 시스템이 관련 과거를 제안해야 함."
+    },
+    {
+      "id": "q-007",
+      "category": "failed-attempts-recall",
+      "query": "전에 시도했다가 실패한 캐싱 방법 뭐였지",
+      "expected_notes": ["작업기록/트러블슈팅/2026-03-20_cache-invalidation-bug.md"],
+      "expected_min_rank": 1,
+      "why": "failed_attempts 필드를 활용한 회상. evidence-backed save가 빛나는 케이스."
+    },
+    {
+      "id": "q-008",
+      "category": "negative-case",
+      "query": "GraphQL 어떻게 셋업했지",
+      "expected_notes": [],
+      "expected_min_rank": null,
+      "why": "GraphQL 사용한 적 없음. 회상 결과 0개 또는 '관련 없음' 응답이 나와야 함."
+    },
+    {
+      "id": "q-009",
+      "category": "english-query",
+      "query": "How did we set up authentication?",
+      "expected_notes": [
+        "작업기록/의사결정/2026-04-23_jwt-마이그레이션.md",
+        "작업기록/세션기록/2026-04-22_oauth-setup.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "영어 쿼리 → 한국어 노트 매칭. tech_stack/services 필드 활용 시 가능."
+    },
+    {
+      "id": "q-010",
+      "category": "vague-question",
+      "query": "이거 전에도 했던 거 같은데",
+      "expected_notes": [],
+      "expected_min_rank": null,
+      "why": "너무 모호한 쿼리. 시스템이 '어떤 작업이세요?' 되묻거나 빈 결과 반환해야 함. 환각 금지."
+    },
+    {
+      "id": "q-011",
+      "category": "unresolved-risks",
+      "query": "현재 알려진 보안 리스크",
+      "expected_notes": [
+        "작업기록/의사결정/2026-04-23_jwt-마이그레이션.md",
+        "작업기록/트러블슈팅/2026-03-30_xss-fix.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "unresolved_risks frontmatter 필드 활용. evidence-backed의 핵심 가치."
+    },
+    {
+      "id": "q-012",
+      "category": "cross-reference",
+      "query": "Stripe 웹훅 처리 후 데이터베이스 업데이트 흐름",
+      "expected_notes": [
+        "작업기록/의사결정/2026-04-01_stripe-webhook.md",
+        "작업기록/세션기록/2026-04-02_db-schema-update.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "여러 관련 노트가 related_docs로 연결된 케이스. wikilink 그래프 활용."
+    },
+    {
+      "id": "q-013",
+      "category": "specific-file",
+      "query": "auth/jwt.ts 변경사항",
+      "expected_notes": ["작업기록/의사결정/2026-04-23_jwt-마이그레이션.md"],
+      "expected_min_rank": 1,
+      "why": "changed_files frontmatter 필드 매칭. 파일 경로 기반 회상."
+    },
+    {
+      "id": "q-014",
+      "category": "decision-with-alternatives",
+      "query": "Postgres 대신 다른 DB 검토했었나",
+      "expected_notes": ["작업기록/의사결정/2026-01-20_db-선택.md"],
+      "expected_min_rank": 1,
+      "why": "alternatives_considered 필드 활용. 검토했지만 선택 안 한 옵션 회상."
+    },
+    {
+      "id": "q-015",
+      "category": "recent-activity",
+      "query": "오늘 뭐 했지",
+      "expected_notes": [],
+      "expected_min_rank": null,
+      "why": "최근 활동 요약 — 가장 최근 N개 세션 표시. 빈 배열은 '구체적 노트 없이 활동 요약만'을 의미."
+    },
+    {
+      "id": "q-016",
+      "category": "service-troubleshooting",
+      "query": "결제 시스템에서 발생한 버그들",
+      "expected_notes": [
+        "작업기록/트러블슈팅/2026-04-05_stripe-webhook-duplicate.md",
+        "작업기록/트러블슈팅/2026-04-12_invoice-pdf-encoding.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "services 필드 + type:troubleshooting 교차 필터링."
+    },
+    {
+      "id": "q-017",
+      "category": "long-query",
+      "query": "JWT refresh token을 sessionStorage에 저장했다가 모바일에서 안 됐던 이슈",
+      "expected_notes": ["작업기록/트러블슈팅/2026-04-22_refresh-token-mobile-safari.md"],
+      "expected_min_rank": 1,
+      "why": "긴 쿼리, 매우 구체적. failed_attempts 필드와 정확히 매칭 가능."
+    },
+    {
+      "id": "q-018",
+      "category": "domain-vocabulary",
+      "query": "RLS 정책 어떻게 설계했지",
+      "expected_notes": ["작업기록/의사결정/2026-02-25_supabase-rls-design.md"],
+      "expected_min_rank": 1,
+      "why": "도메인 약어 (RLS = Row Level Security). 정확한 용어 매칭."
+    },
+    {
+      "id": "q-019",
+      "category": "person-mention",
+      "query": "팀 코드 리뷰에서 나온 결정사항",
+      "expected_notes": [
+        "작업기록/회의록/2026-04-15_code-review-meeting.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "type:meeting-notes 필터링. participants 필드 활용 가능."
+    },
+    {
+      "id": "q-020",
+      "category": "regression-warning",
+      "query": "OAuth state 검증 어떻게 했지",
+      "expected_notes": ["작업기록/트러블슈팅/2025-11-12_oauth-state-mobile-safari.md"],
+      "expected_min_rank": 1,
+      "why": "예전에 풀었던 문제. 회상이 정확히 작동하면 사용자가 같은 함정 안 빠짐."
+    },
+    {
+      "id": "q-021",
+      "category": "tool-usage",
+      "query": "Prisma 마이그레이션 관련 결정",
+      "expected_notes": [
+        "작업기록/의사결정/2026-03-01_prisma-migration-strategy.md"
+      ],
+      "expected_min_rank": 1,
+      "why": "tools_used 또는 tech_stack 필드 활용."
+    },
+    {
+      "id": "q-022",
+      "category": "abstract-question",
+      "query": "에러 핸들링 패턴 정리",
+      "expected_notes": [
+        "작업기록/의사결정/2026-02-05_error-handling-pattern.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "추상 개념 → 구체 결정 매핑."
+    },
+    {
+      "id": "q-023",
+      "category": "negation",
+      "query": "버전 관리 도구로 뭘 안 쓰기로 했지",
+      "expected_notes": [],
+      "expected_min_rank": null,
+      "why": "부정 쿼리 ('안 한 것'). 일반 회상으로는 어려움. 시스템이 환각 안 만들어내는지 검증."
+    },
+    {
+      "id": "q-024",
+      "category": "incremental-detail",
+      "query": "Sentry 도입했었나",
+      "expected_notes": [
+        "작업기록/의사결정/2026-04-08_observability-도입.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "Sentry 자체가 직접 언급되지 않더라도 observability/monitoring 결정에 포함됐을 수 있음."
+    },
+    {
+      "id": "q-025",
+      "category": "duplicate-suspicion",
+      "query": "동일한 결정이 여러 번 있는 거 같은데",
+      "expected_notes": [
+        "작업기록/의사결정/2026-01-20_db-선택.md",
+        "작업기록/의사결정/2026-03-05_db-재검토.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "동일 주제 다중 결정 회상 — 변천사 추적."
+    },
+    {
+      "id": "q-026",
+      "category": "next-steps-recall",
+      "query": "리팩토링 미뤄둔 거 뭐였더라",
+      "expected_notes": [
+        "작업기록/의사결정/2026-03-25_refactor-deferred.md"
+      ],
+      "expected_min_rank": 3,
+      "why": "next_steps 필드의 status:deferred/in-progress 필터링."
+    },
+    {
+      "id": "q-027",
+      "category": "wide-search",
+      "query": "성능 최적화",
+      "expected_notes": [
+        "작업기록/의사결정/2026-02-12_db-indexing.md",
+        "작업기록/의사결정/2026-03-18_redis-cache.md",
+        "작업기록/트러블슈팅/2026-04-10_n-plus-1-fix.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "광범위한 주제. 여러 결정/트러블슈팅이 매칭되어야 함. recall@5 측정."
+    },
+    {
+      "id": "q-028",
+      "category": "exact-error-message",
+      "query": "TypeError: Cannot read property 'sub' of undefined",
+      "expected_notes": ["작업기록/트러블슈팅/2026-04-23_jwt-undefined-error.md"],
+      "expected_min_rank": 1,
+      "why": "에러 메시지 정확 매칭. errors_encountered 필드 활용."
+    },
+    {
+      "id": "q-029",
+      "category": "tech-history",
+      "query": "백엔드 프레임워크 변천사",
+      "expected_notes": [
+        "작업기록/의사결정/2025-10-01_express-도입.md",
+        "작업기록/의사결정/2026-02-15_nestjs-마이그레이션.md"
+      ],
+      "expected_min_rank": 5,
+      "why": "시간 순 이력 회상. date 정렬 + tech_stack 필터."
+    },
+    {
+      "id": "q-030",
+      "category": "current-state",
+      "query": "지금 인증 시스템 어떻게 동작하지",
+      "expected_notes": [
+        "작업기록/의사결정/2026-04-23_jwt-마이그레이션.md"
+      ],
+      "expected_min_rank": 1,
+      "why": "'현재 상태' 쿼리 — 가장 최근 status:done 결정이 1순위로 나와야 함."
+    }
+  ]
+}

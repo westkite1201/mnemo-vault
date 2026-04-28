@@ -1,0 +1,36 @@
+{
+    "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+    "name": "mv",
+    "owner": {
+        "name": "SeoyeonKim",
+        "email": "westkitedev@gmail.com"
+    },
+    "plugins": [
+        {
+            "name": "mnemo-vault",
+            "source": "./",
+            "description": "Give your AI coding agent a permanent second brain. Connect Claude to an Obsidian vault to auto-record decisions and recall context.",
+            "version": "0.4.0",
+            "author": {
+                "name": "SeoyeonKim",
+                "email": "westkitedev@gmail.com"
+            },
+            "category": "productivity",
+            "homepage": "https://github.com/westkite1201/mnemo-vault",
+            "repository": "https://github.com/westkite1201/mnemo-vault",
+            "license": "MIT",
+            "keywords": [
+                "obsidian",
+                "second-brain",
+                "claude-code",
+                "agentic-ai",
+                "memory"
+            ],
+            "tags": [
+                "knowledge-management",
+                "automation",
+                "refactor"
+            ]
+        }
+    ]
+}
