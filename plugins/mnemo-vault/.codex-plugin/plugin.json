@@ -1,0 +1,39 @@
+{
+  "name": "mnemo-vault",
+  "version": "0.4.0",
+  "description": "Connect Codex to an Obsidian vault for persistent project memory, guided setup, recall, and session notes.",
+  "author": {
+    "name": "SeoyeonKim",
+    "email": "westkitedev@gmail.com"
+  },
+  "homepage": "https://github.com/westkite1201/mnemo-vault",
+  "repository": "https://github.com/westkite1201/mnemo-vault",
+  "license": "MIT",
+  "keywords": [
+    "obsidian",
+    "codex",
+    "second-brain",
+    "agentic-ai",
+    "memory",
+    "knowledge-base",
+    "developer-tools"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Mnemo Vault",
+    "shortDescription": "Persistent Obsidian memory for Codex.",
+    "longDescription": "Mnemo Vault guides Codex users through Obsidian vault setup, records project sessions, recalls previous decisions, and keeps team knowledge in plain Markdown.",
+    "developerName": "SeoyeonKim",
+    "category": "Productivity",
+    "capabilities": [
+      "Guided Obsidian vault setup",
+      "Official Codex hooks integration"
+    ],
+    "websiteURL": "https://github.com/westkite1201/mnemo-vault",
+    "privacyPolicyURL": "https://github.com/westkite1201/mnemo-vault",
+    "termsOfServiceURL": "https://github.com/westkite1201/mnemo-vault",
+    "defaultPrompt": [
+      "Set up an Obsidian vault for this project."
+    ]
+  }
+}

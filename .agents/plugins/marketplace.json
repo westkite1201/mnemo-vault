@@ -1,0 +1,20 @@
+{
+  "name": "mv-codex",
+  "interface": {
+    "displayName": "Mnemo Vault Codex"
+  },
+  "plugins": [
+    {
+      "name": "mnemo-vault",
+      "source": {
+        "source": "local",
+        "path": "./plugins/mnemo-vault"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+name: mnemo-vault-claude
+
+services:
+  rocky-claude:
+    build:
+      context: .
+      dockerfile: docker/claude-code-rocky/Dockerfile
+      args:
+        NODE_MAJOR: 24
+    image: mnemo-vault/claude-code-rocky:9.3-node24
+    container_name: mnemo-vault-claude
+    working_dir: /workspace/mnemo-vault
+    tty: true
+    stdin_open: true
+    environment:
+      TERM: xterm-256color
+      COLORTERM: truecolor
+      ANTHROPIC_BASE_URL: https://api.z.ai/api/anthropic
+      API_TIMEOUT_MS: "3000000"
+      PATH: /root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    volumes:
+      - .:/workspace/mnemo-vault
+      - claude_rocky_home:/root
+      - claude_rocky_data:/persist
+    command: ["/bin/bash", "-lc", "sleep infinity"]
+
+volumes:
+  claude_rocky_home:
+  claude_rocky_data:

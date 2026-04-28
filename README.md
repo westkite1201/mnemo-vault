@@ -1,0 +1,319 @@
+<p align="center">
+  <br/>
+  ◯ ─────────── ◯
+  <br/><br/>
+  <img src="https://upload.wikimedia.org/wikipedia/commons/1/10/2023_Obsidian_logo.svg" width="120" alt="Obsidian">
+  <br/><br/>
+  <strong>M N E M O - V A U L T</strong>
+  <br/><br/>
+  ◯ ─────────── ◯
+  <br/>
+</p>
+
+<p align="center">
+  <strong>Stop forgetting. Start remembering.</strong>
+  <br/>
+  <sub>Give your AI coding agents a permanent, evolving second brain — with <em>measurable recall</em> and <em>privacy-first</em> design.</sub>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> | <a href="README.ko.md">한국어</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License"></a>
+  <img src="https://img.shields.io/badge/Claude_Code-Plugin-purple" alt="Claude Code">
+  <img src="https://img.shields.io/badge/Codex-Plugin-blue" alt="Codex">
+  <img src="https://img.shields.io/badge/version-v0.4-orange" alt="v0.4">
+</p>
+
+<p align="center">
+  <a href="#-quick-start">Quick Start</a> ·
+  <a href="#-why-mnemo-vault">Why</a> ·
+  <a href="#%EF%B8%8F-how-it-works">How It Works</a> ·
+  <a href="#-commands">Commands</a> ·
+  <a href="#%EF%B8%8F-privacy--secret-redaction-v04">Privacy</a> ·
+  <a href="#-recall-evaluation-v03">Evaluation</a>
+</p>
+
+> **🧠 Mnemo-vault — v0.4**
+> A rebranded fork of [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)
+> with setup-friction removal (v0.2), ranked recall + eval harness (v0.3),
+> and redaction + hygiene (v0.4). Full changelog in [`MOD-NOTES.md`](MOD-NOTES.md).
+
+**Mnemo-vault transforms Claude Code / Codex into agents with infinite memory.**
+
+AI coding agents are brilliant but amnesiac. Mnemo-vault bridges this gap by integrating an Obsidian vault directly into your workflow.
+**Auto-analysis setup → evidence-backed session records → LLM-ranked recall** — a full memory lifecycle, with automatic secret redaction so credentials never leak into your vault.
+
+> **About the name**: *Mnemo* (Greek Μνήμη — the goddess of memory) + *Vault* (a secure store).
+> "The vault of memory" — symbolizing the AI agent's permanent recall.
+
+---
+
+## 🧐 Why Mnemo-vault?
+
+Most AI coding agents start every session with a blank slate.
+
+| Problem | What Happens | v0.4 Fix |
+| :--- | :--- | :--- |
+| **Amnesia** | The AI forgets *why* a decision was made last week | `session-save` captures git diff + **alternatives considered + failed attempts + unresolved risks** |
+| **Lost Context** | You paste the same context over and over | `recall` uses 3-stage hybrid (grep + catalog + **Claude LLM ranking**) — no embeddings needed |
+| **Unmeasured Recall** | "Vibes-based" evaluation only | `eval` measures **precision@5 / recall@5 / MRR** with 30 gold queries |
+| **Secret Leakage** | Auto-saving git diff = API keys land in your vault | **24 regex rules + 3-tier confidence policy** auto-mask + `_private/` quarantine |
+| **Memory Noise** | Duplicates / broken links / stale notes pile up over time | `hygiene` cleans duplicates / broken wikilinks / stale notes (archive only, never delete) |
+| **Setup Friction** | Hard to bootstrap a clean folder structure | **Auto-analysis** (3-way project type) + 1 confirmation, no 6-round interview |
+
+---
+
+## ⚡ Quick Start
+
+### Claude Code
+
+```bash
+# 1. Add the marketplace
+/plugin marketplace add https://github.com/westkite1201/mnemo-vault
+
+# 2. Install
+/plugin install mnemo-vault@mv
+```
+
+Or run from a local checkout:
+
+```bash
+claude --plugin-dir /path/to/mnemo-vault
+```
+
+**Initialize** — run the auto-analysis setup wizard:
+
+```
+> /mnemo-vault:setup
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add westkite1201/mnemo-vault
+```
+
+Inside Codex, open `/plugins`, install `mnemo-vault`, then ask:
+
+```text
+Set up an Obsidian vault for this project.
+```
+
+After setup, use natural-language prompts or explicit skill invocation:
+
+```text
+What did we decide last time about the vault layout?
+Save this session to the Obsidian vault.
+$mnemo-vault-recall Find our prior vault-layout decision.
+```
+
+<details>
+<summary><strong>What happens during setup (v0.2 auto-analysis)?</strong></summary>
+
+1. Detect / guide install of the Obsidian desktop app (preflight)
+2. **Phase 1 — Auto-analysis** (3-way `project_type`)
+   - Detect `package.json` / `pyproject.toml` / `go.mod` / etc. → `code` (full analysis)
+   - README + dirs + git history with no code signals → `content` (notes/learning repo)
+   - None of the above → `new` (1 fallback question)
+3. **Phase 2** — `vault-architect` agent proposes a folder tree from the analysis
+4. **One user confirmation** → mkdir
+5. (Optional) Obsidian Git mode (`safe` / `manual` / `team-sync`) — separate approval
+6. (Optional) `/mnemo-vault:restore-history` to import past Claude/Codex sessions
+
+The original v0.1 6-round interview is deprecated but preserved as an edge-case fallback.
+
+</details>
+
+---
+
+## ⚙️ How It Works
+
+```text
+    [ Claude Code / Codex ] <---> [ mnemo-vault ] <---> [ Obsidian Vault ]
+              |                        |                       |
+              |                        ↓                       |
+              |           [ Skills · Agents · Hooks ]          |
+              +-----------( Git Sync )-------------------------+
+```
+
+| Phase | Action | Command |
+| :--- | :--- | :--- |
+| **Initialize** | Auto-analyze project identity → tailored vault tree | `setup` (auto-analysis + vault-architect) |
+| **Work** | Recall past decisions / failures / risks via LLM ranking | `recall` (3-stage hybrid) |
+| **Document** | On session end, capture git diff + decisions + failures + risks | `session-save` (evidence-backed + auto-redaction) |
+| **Verify** | Quantify recall quality and memory-system health | `eval`, `health` |
+| **Maintain** | Auto-clean duplicates / broken links / stale notes | `hygiene` |
+| **Evolve** | Reorganize folder structure as the project grows | `refactor` |
+
+---
+
+## 💻 Commands
+
+10 commands cover the full memory lifecycle.
+
+| Command | Role | Description |
+| :--- | :--- | :--- |
+| `/mnemo-vault:setup` | **Bootstrap** | Auto-analysis + vault-architect to build a tailored vault |
+| `/mnemo-vault:session-save` | **Record** | Capture git diff + decisions + failures + risks + auto-redaction |
+| `/mnemo-vault:recall <query>` | **Retrieve** | 3-stage hybrid (grep + catalog + LLM ranking) |
+| `/mnemo-vault:eval` | **Evaluate (v0.3)** | precision/recall/MRR with 30 gold queries |
+| `/mnemo-vault:health` | **Diagnose (v0.3)** | 9-point health check + safe auto-fix |
+| `/mnemo-vault:hygiene` | **Clean (v0.4)** | duplicates / broken links / stale notes (archive only, no deletes) |
+| `/mnemo-vault:refactor` | **Evolve** | Vault audit + safe folder migration |
+| `/mnemo-vault:restore-history` | **Import** | Replay past sessions from `~/.claude/history.jsonl` / `~/.codex/sessions/` |
+| `/mnemo-vault:enable-auto-save` | **Auto-save** | Wire up SessionEnd Stop Hook for automatic recording |
+| `/mnemo-vault:vault` | **Manage** | Vault list / add / organize |
+
+In Codex, use natural-language prompts or `$mnemo-vault-<skill>` to invoke skills directly.
+
+---
+
+## 🤖 The Agents
+
+| Agent | Role | Core Question |
+| :--- | :--- | :--- |
+| **Vault Architect** | Folder-structure design (structured JSON I/O, 230-line manual) | *"What's the optimal vault tree for this analysis?"* |
+| **Vault Auditor** | Vault diagnostics | *"Where are the bottlenecks and overgrown folders?"* |
+| **Migration Verifier** | Safe folder-move verification | *"Will this move cause data loss or nested overlaps?"* |
+| **Transcript Summarizer** | Session transcript → structured summary (used by restore-history) | *"What's worth preserving from this conversation?"* |
+| ~~Socratic Interviewer~~ | (Deprecated since v0.2; preserved as edge-case fallback) | — |
+
+---
+
+## 🛡️ Privacy & Secret Redaction (v0.4)
+
+`session-save` auto-captures git diffs and tool outputs — which **frequently contain API keys, DB passwords, and PII.**
+Once committed to a vault that gets pushed, those secrets are exposed permanently.
+
+**Three-tier defense**:
+
+```
+[1] config/redaction-rules.json — 24 regex rules with auto-masking
+    └─ confidence ≥ 0.9 (OpenAI/AWS/JWT/PEM, etc.)  → auto
+    └─ confidence 0.7~0.9 (phone/SSH/internal IP)    → user approval
+    └─ confidence < 0.7 (UUID, etc.)                → preserve
+
+[2] session-save Step 2.5 — pre-write approval + redacted_count metadata
+
+[3] _private/ folder isolation — gitignored + excluded from Obsidian search
+```
+
+See [`config/PRIVACY.md`](config/PRIVACY.md) for incident-response procedures (recovering from a leaked secret),
+false-positive handling, and corporate-domain whitelist patterns.
+
+---
+
+## 📊 Recall Evaluation (v0.3)
+
+Move beyond "feels good" to **measurable** recall quality:
+
+```bash
+node qa/recall-eval/eval.mjs --vault "$OBSIDIAN_VAULT" --mode ranked
+```
+
+- **30 gold queries** ([`qa/recall-eval/gold-queries.json`](qa/recall-eval/gold-queries.json))
+  — balanced across 30 categories: exact-match-decision, troubleshooting-recall, time-bounded, vague-question, negative-case, etc.
+- **Three modes**: `grep` (baseline) / `catalog` (metadata) / `ranked` (Claude LLM ranking)
+- **Metrics**: precision@5, recall@5, MRR, pass_rate, per-category breakdown
+- Empty-vault baseline: 13.3% (only the 4 negative cases pass). Real-vault target: ranked 60–80%.
+
+Use this data to make **future decisions (e.g. introducing embeddings) data-driven**, not vibes-driven.
+
+---
+
+## 🔧 Prerequisites
+
+- **Node.js 18+** (zero external dependencies — built-in modules only)
+- **Git** (for repo-local Codex hooks + optional vault sync)
+- **Obsidian Desktop App** (auto-detected/installed during preflight)
+- A project-specific **Obsidian Vault path** (set `OBSIDIAN_VAULT` or let `setup` create one)
+- **Anthropic API key** (only required for `recall --mode ranked` and `eval --mode ranked`; grep/catalog modes work offline)
+
+---
+
+## 📂 Plugin Structure
+
+```
+mnemo-vault/
+├── .claude-plugin/plugin.json       # Claude plugin manifest
+├── .agents/plugins/marketplace.json # Codex marketplace
+├── commands/                         # 10 slash commands
+├── agents/                           # 5 sub-agents
+├── skills/                           # 4 auto-active skills
+├── hooks/                            # SessionStart/Stop hooks
+├── config/                           # 🆕 v0.4
+│   ├── redaction-rules.json          # 24 secret patterns
+│   └── PRIVACY.md                    # 3-tier defense guide
+├── qa/                               # 🆕 v0.3
+│   └── recall-eval/                  # 30 gold queries + eval engine
+├── plugins/mnemo-vault/              # Codex plugin surface
+│   └── scripts/                      # Node.js backend (5.6K LOC)
+├── scripts/                          # Install scripts (Mac/Linux/Windows)
+├── docker-compose.yml                # Dev container (Rocky 9.3 + Node 24)
+├── docs/                             # Implementation plans
+├── MOD-NOTES.md                      # ⭐ v0.2–0.4 mod changelog
+├── WORKFLOW.md                       # 4 workflow scenarios
+└── USAGE_SCENARIOS.md                # Usage scenarios
+```
+
+---
+
+## 👥 Team Onboarding
+
+```bash
+git clone <vault-repo>
+cd <vault>/scripts/team-setup
+./install.sh        # Mac/Linux
+.\install.ps1       # Windows
+```
+
+`setup` auto-generates these cross-platform scripts so teammates onboard in seconds.
+
+---
+
+## 🔐 Permission Boundaries
+
+The following **always require explicit approval** (both Claude Code and Codex):
+
+- Package-manager installs, shell-profile mutation
+- Third-party Obsidian Git downloads / community plugin enablement
+- Auto-sync / team-sync, git remote changes, push operations
+- Vault file overwrite / move / delete / reconcile
+
+Codex-only:
+- Codex config-pointer creation, official hooks installation, `.codex/*` edits
+
+---
+
+## 🗺️ Mod Roadmap
+
+| Version | Highlights | Status |
+|---------|-----------|--------|
+| v0.1 (upstream oh-my-obsidian) | Base setup / recall / session-save / refactor / vault | baseline |
+| **v0.2** | Auto-analysis setup + evidence-backed session-save | ✅ |
+| **v0.3** | Ranked recall + eval harness + health diagnostics | ✅ |
+| **v0.4** | Hygiene + redaction + PRIVACY guide + **mnemo-vault rebrand** | ✅ (current) |
+| v0.5+ | Embedding option, time-series trends, multi-project vault | exploring |
+
+See [`MOD-NOTES.md`](MOD-NOTES.md) for full details.
+
+---
+
+## 📜 PR 기록
+
+| 날짜 | PR | 요약 |
+|------|-----|------|
+| 2026-04-28 | [Mnemo-vault 리브랜드 + v0.4 마개조 초도 커밋](docs/pr/2026-04-28-mnemo-vault-rebrand.md) | `oh-my-obsidian` → `mnemo-vault` 전면 리브랜드 + v0.2~v0.4 마개조 결과물 첫 push |
+
+---
+
+<p align="center">
+  <em>"A measurable, secure second brain for your AI."</em>
+  <br/><br/>
+  <strong>Mnemo-vault</strong> · v0.4
+  <br/><br/>
+  <code>MIT License</code>
+</p>

@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__MNEMO_VAULT_HOOK_RUNNER__\" session-start",
+            "timeout": 5,
+            "statusMessage": "Loading mnemo-vault project memory"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__MNEMO_VAULT_HOOK_RUNNER__\" stop",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

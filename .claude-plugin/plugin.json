@@ -1,0 +1,23 @@
+{
+  "name": "mnemo-vault",
+  "version": "0.4.0",
+  "author": {
+    "name": "SeoyeonKim",
+    "email": "westkitedev@gmail.com"
+  },
+  "repository": "https://github.com/westkite1201/mnemo-vault",
+  "description": "Give your AI coding agent a permanent second brain. Connect Claude Code to an Obsidian vault to auto-record decisions, instantly recall project context, and orchestrate automated refactoring for your team's knowledge base.",
+  "license": "MIT",
+  "keywords": [
+    "obsidian",
+    "claude-code",
+    "second-brain",
+    "agentic-ai",
+    "memory",
+    "knowledge-base",
+    "automation",
+    "refactor",
+    "team-sync",
+    "developer-tools"
+  ]
+}
