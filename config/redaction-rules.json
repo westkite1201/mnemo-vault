@@ -4,8 +4,8 @@
   "philosophy": [
     "False positive (실제 시크릿 아닌데 마스킹) > False negative (시크릿 누출). 보수적 적용.",
     "마스킹은 원본 길이를 유지하지 않음 — '<REDACTED:type>' 토큰으로 명시적 치환.",
-    "각 규칙에는 confidence 점수가 있음. 0.9+는 자동 적용, 0.7~0.9는 사용자 확인, < 0.7은 정보만 표시.",
-    "마스킹 적용 시 frontmatter에 'redacted_count' 필드 자동 추가."
+    "현재 helper는 auto_apply=true 규칙만 자동 적용하고, auto_apply=false 매치는 redaction_skipped로 감사 대상화함.",
+    "마스킹 적용 시 frontmatter에 'redacted_count', 'redacted_categories', 'redaction_skipped' 필드 자동 추가."
   ],
   "rules": [
     {

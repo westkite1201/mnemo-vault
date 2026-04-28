@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -52,6 +52,7 @@ with zipfile.ZipFile(zip_path, "w") as zf:
 
 async function seedSetupState(vaultPath, updatedAt = "2020-01-01T00:00:00.000Z") {
   await mkdir(join(vaultPath, ".mnemo-vault"), { recursive: true });
+  const vaultRealPath = await realpath(vaultPath);
   await writeFile(
     join(vaultPath, ".mnemo-vault", "setup-state.json"),
     `${JSON.stringify(
@@ -63,7 +64,7 @@ async function seedSetupState(vaultPath, updatedAt = "2020-01-01T00:00:00.000Z")
         updatedAt,
         projectName: "Demo Project",
         vaultPath,
-        vaultRealPath: vaultPath,
+        vaultRealPath,
         knowledgeDomains: ["API", "Infra"],
         preflight: { status: "installed" },
         envVar: { name: "OBSIDIAN_VAULT", expectedValue: vaultPath, currentProcessMatches: true },

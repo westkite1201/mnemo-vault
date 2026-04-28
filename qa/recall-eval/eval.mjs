@@ -98,7 +98,7 @@ async function executeRecall(query, vaultPath, mode) {
   return [];
 }
 
-async function executeGrepRecall(query, vaultPath) {
+async function executeGrepRecall(query, vaultPath, limit = TOP_K) {
   const keywords = extractKeywords(query);
   if (keywords.length === 0) return [];
   const pattern = keywords.join("|");
@@ -118,14 +118,14 @@ async function executeGrepRecall(query, vaultPath) {
         .split("\n")
         .filter((l) => l.trim())
         .map((l) => l.replace(vaultPath + "/", "").replace(vaultPath, ""))
-        .slice(0, TOP_K);
+        .slice(0, limit);
       resolveFn(matches);
     });
     proc.on("error", () => resolveFn([]));
   });
 }
 
-async function executeCatalogRecall(query, vaultPath) {
+async function executeCatalogRecall(query, vaultPath, limit = TOP_K) {
   const catalogPath = join(vaultPath, ".mnemo-vault", "session-catalog.json");
   if (!await pathExists(catalogPath)) return [];
 
@@ -150,7 +150,7 @@ async function executeCatalogRecall(query, vaultPath) {
       })
       .filter((s) => s.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, TOP_K);
+      .slice(0, limit);
 
     return scored.map((s) => s.path);
   } catch {
@@ -159,11 +159,54 @@ async function executeCatalogRecall(query, vaultPath) {
 }
 
 async function executeRankedRecall(query, vaultPath) {
-  // Placeholder for v2 Day 2 implementation. For now, falls back to grep.
-  // The ranked mode will use Claude to score grep candidates.
-  // See skills/recall/SKILL.md (v2 Day 2 update).
-  console.error("[ranked] not yet implemented — falling back to grep");
-  return await executeGrepRecall(query, vaultPath);
+  const candidates = unique([
+    ...(await executeGrepRecall(query, vaultPath, 25)),
+    ...(await executeCatalogRecall(query, vaultPath, 25)),
+  ]);
+  if (candidates.length === 0) return [];
+
+  const keywords = extractKeywords(query);
+  const phrase = query.trim().toLowerCase();
+  const scored = [];
+  for (const path of candidates) {
+    try {
+      const content = await readFile(join(vaultPath, path), "utf-8");
+      const frontmatter = extractFrontmatter(content).toLowerCase();
+      const heading = extractHeading(content).toLowerCase();
+      const body = content.toLowerCase();
+      let score = 0;
+      if (phrase && body.includes(phrase)) score += 12;
+      for (const keyword of keywords) {
+        if (path.toLowerCase().includes(keyword)) score += 7;
+        if (frontmatter.includes(keyword)) score += 5;
+        if (heading.includes(keyword)) score += 4;
+        if (body.includes(keyword)) score += 2;
+      }
+      scored.push({ path, score });
+    } catch {
+      scored.push({ path, score: 0 });
+    }
+  }
+
+  return scored
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+    .slice(0, TOP_K)
+    .map((item) => item.path);
+}
+
+function extractFrontmatter(content) {
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  return match ? match[1] : "";
+}
+
+function extractHeading(content) {
+  const match = content.match(/^#\s+(.+)$/m);
+  return match ? match[1] : "";
+}
+
+function unique(values) {
+  return [...new Set(values.filter(Boolean))];
 }
 
 /**

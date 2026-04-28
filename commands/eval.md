@@ -42,7 +42,7 @@ Otherwise ask via AskUserQuestion:
     "options": [
       {"label": "grep", "description": "기본 키워드 매칭 (v0.2 baseline)"},
       {"label": "catalog", "description": "session-catalog.json 기반 매칭"},
-      {"label": "ranked", "description": "LLM 기반 ranked recall (v0.3)"},
+      {"label": "ranked", "description": "로컬 weighted ranked recall (v0.3)"},
       {"label": "compare", "description": "3가지 모드 모두 실행하여 비교"}
     ]
   }]
@@ -175,7 +175,7 @@ Based on the lowest-scoring categories, suggest specific actions:
 | `troubleshooting-recall` | session-save에서 errors_encountered 필드를 더 자세히 캡처 |
 | `service-domain` | frontmatter `services` 필드를 일관되게 채우기 |
 | `unresolved-risks` | session-save에서 unresolved_risks 빠뜨리지 않기 (anti-pattern 참고) |
-| `negative-case` | LLM 환각 방지 — recall 매뉴얼에 "정답 없으면 빈 결과 반환" 명시 |
+| `negative-case` | 회상 과잉 매칭 방지 — recall 매뉴얼에 "정답 없으면 빈 결과 반환" 명시 |
 | `english-query` | 노트에 영어 키워드도 포함하거나, 영어 쿼리를 한국어로 변환하는 단계 추가 |
 
 Print 1-3 actionable suggestions based on the actual weak categories in the results.
@@ -186,4 +186,4 @@ Print 1-3 actionable suggestions based on the actual weak categories in the resu
 
 - 평가 결과는 `$OBSIDIAN_VAULT/.mnemo-vault/eval-results-*.json`에 자동 저장됨.
 - 동일 모드를 시간 차로 여러 번 실행하면 회상 품질의 시계열 추이를 볼 수 있음.
-- `compare` 모드는 모드별 시간 차이가 큼 (ranked는 LLM 호출이라 분 단위). 30개 쿼리에 약 5분.
+- `compare` 모드는 모드별 시간 차이가 있음. ranked는 로컬 scoring이라 API 비용 없이 실행됨.

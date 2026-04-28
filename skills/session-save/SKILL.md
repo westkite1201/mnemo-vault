@@ -8,16 +8,20 @@ description: >
   reconstruction.
   Triggers: 기록해, 저장해, save session, 세션 저장, 작업 기록, 이 작업 기록, save this,
   record this, 기록, 저장, 로그, log, document this, 회의록 작성, 정리해줘
-version: 0.2.0
+version: 0.4.1
 allowed-tools:
   - Bash
   - Read
-  - Write
   - Glob
   - Grep
 ---
 
 # Session Save Skill — Evidence-Backed Memory
+
+All vault writes MUST go through `plugins/mnemo-vault/scripts/vault-ops.mjs session-save`.
+Do not create Markdown notes directly with Write or shell redirection; the helper is the
+single path that enforces collision-safe writes, git evidence capture, redaction metadata,
+and safe vault-side commits.
 
 ## Why "Evidence-Backed"
 
@@ -50,22 +54,16 @@ Activate when:
 
 If unset or missing → tell user to run `/mnemo-vault:setup` and stop.
 
-### Step 1.5: Redaction Rules Load (v0.4 NEW — privacy guard)
+### Step 1.5: Redaction Guard (v0.4 NEW — privacy guard)
 
-Before capturing any evidence, load the redaction ruleset:
+The helper loads the bundled redaction rules before writing. If helper JSON reports
+`redaction.warning`, surface it in the final response. Do not implement a parallel
+manual redaction path in this skill.
 
-```bash
-RULES_FILE="${CLAUDE_PLUGIN_ROOT}/config/redaction-rules.json"
-```
+### Step 2: Collect Code Evidence Context (deterministic — no LLM)
 
-If the file doesn't exist, proceed without redaction but emit a warning:
-> "⚠️ Redaction rules 미발견. 시크릿 노출 위험. config/redaction-rules.json을 확인하세요."
-
-The rules are applied in **Step 2.5** below, after raw evidence collection but before frontmatter assembly.
-
-### Step 2: Collect Code Evidence (deterministic — no LLM)
-
-Run these in the project working directory (NOT the vault):
+The helper captures git evidence from `--project-root`. You may run read-only commands
+in the project working directory to understand the session before choosing helper flags:
 
 ```bash
 # 2a. Changed files summary (numstat = added/removed lines per file)
@@ -86,98 +84,15 @@ git status --short 2>/dev/null
 
 If the project is not a git repo, skip 2a-2e and note `git_unavailable: true` in the metadata.
 
-Build the `code_evidence` block:
+Do not serialize this evidence yourself. Pass `--project-root "$(pwd)"`; the helper
+writes the `Code Evidence` section and `git_unavailable` / `diff_truncated` metadata.
 
-```yaml
-code_evidence:
-  changed_files:
-    - path: "src/auth/jwt.ts"
-      lines_added: 87
-      lines_removed: 12
-    - path: "src/auth/refresh.ts"
-      lines_added: 45
-      lines_removed: 0
-  untracked_files:
-    - "src/auth/refresh.ts"
-  recent_commits:
-    - "abc1234 feat(auth): add refresh token endpoint"
-  diff_excerpt: |
-    <first 300 lines of git diff HEAD, fenced as ```diff>
-  diff_truncated: true | false
-```
+### Step 2.5: Redaction Pass (v0.4 NEW — helper-enforced)
 
-If `diff` exceeds 300 lines, set `diff_truncated: true` and only embed the head. The full diff is in git anyway.
-
-### Step 2.5: Redaction Pass (v0.4 NEW — apply privacy rules)
-
-**Critical**: evidence-backed save embeds git diff and tool output. These commonly contain secrets. Apply the redaction rules before any data leaves the conversation context.
-
-#### 2.5a: Auto-apply rules (confidence ≥ 0.9, auto_apply: true)
-
-For each rule with `auto_apply: true`, run the regex against:
-- `diff_excerpt`
-- All `errors_encountered[*].error` strings
-- All `failed_attempts[*].why_failed` strings
-- All `key_decisions[*].why_chosen` strings
-- All `next_steps[*]` strings
-
-Replace each match with the rule's `mask` token. Track total redactions:
-```json
-{
-  "redactions_applied": [
-    {"rule_id": "openai-api-key", "count": 2, "mask": "<REDACTED:openai-key>"},
-    {"rule_id": "stripe-key", "count": 1, "mask": "<REDACTED:stripe-key>"}
-  ]
-}
-```
-
-#### 2.5b: User-approval rules (confidence 0.7-0.9, auto_apply: false)
-
-For each match of a rule with `auto_apply: false`:
-
-1. Show the match in context (5 chars before, 5 chars after, masked):
-   ```
-   ⚠️ 의심 패턴 발견 (rule: phone-international, confidence 0.7):
-       "...연락처 +82 10-1234-5678 입니다..."
-       위치: failed_attempts[1].why_failed
-
-       이 정보를 마스킹할까요?
-   ```
-
-2. AskUserQuestion:
-   - "마스킹" → 적용
-   - "유지" → 그대로 (의도된 정보)
-   - "전체 패턴 한번에 처리" → 같은 rule_id의 모든 매치를 같은 결정 적용
-
-3. **batch shortcut**: 의심 패턴이 5개 이상이면 먼저 통합 질문:
-   ```
-   12개의 사용자 확인 필요 패턴 발견. 어떻게 처리할까요?
-   A) 모두 마스킹 (안전)
-   B) 모두 유지 (의도적 노출)
-   C) 각각 개별 확인 (12번 질문)
-   ```
-
-#### 2.5c: Information-only rules (confidence < 0.7)
-
-Display the matches as info but do not modify:
-```
-ℹ️ 검출된 패턴 (마스킹 안 함):
-  - aws-secret-candidate: 1건 (confidence 0.5 — false positive 가능성 높아 보존)
-  - ssh-key-candidate: 1건
-```
-
-#### 2.5d: Update frontmatter
-
-Add to the document's frontmatter:
-```yaml
-redacted_count: 3            # 자동 + 수동 적용 합산
-redacted_categories:         # 어떤 카테고리가 마스킹됐나
-  - api-key
-  - credential
-redaction_skipped: 1         # 사용자가 "유지" 선택한 횟수
-```
-
-이 필드는 **회상 시 신뢰 신호**로 활용 가능 — "이 노트는 redaction 안 거침" vs "거쳤음".
+**Critical**: evidence-backed save embeds git diff and tool output. These commonly
+contain secrets. The helper applies `config/redaction-rules.json` before writing and
+adds `redacted_count`, `redacted_categories`, and `redaction_skipped` frontmatter.
+Report those helper fields after the command finishes.
 
 ### Step 3: Analyze Session Conversation (LLM judgment)
 
@@ -244,7 +159,7 @@ Each item should reference a file/function/endpoint when possible. Empty array i
 
 ### Step 4: Discover Related Documents
 
-Before writing the new note, find existing vault docs that should link to it:
+Before calling the helper, find existing vault docs that should link to it:
 
 ```bash
 # Build keyword set: tech_stack words + decision keywords + service names
@@ -252,140 +167,51 @@ KEYWORDS=$(echo "$TECH_STACK $DECISION_TERMS $SERVICE_NAMES" | tr ' ' '\n' | sor
 grep -ril -E "$KEYWORDS" "$OBSIDIAN_VAULT" --include="*.md" 2>/dev/null | head -10
 ```
 
-Convert matches to vault-relative paths for the `related_docs` frontmatter field. The body section `## 관련 문서` will render these as `[[wikilinks]]`.
+Convert matches to vault-relative paths and pass each as `--related-doc`.
 
-### Step 5: Generate Document
+### Step 5: Save Through Helper
 
-**File path**: `$OBSIDIAN_VAULT/작업기록/{category}/YYYY-MM-DD_{slug}.md`
+Build a compact Korean `--detail` summary that preserves the evidence-backed value:
+- decisions and alternatives considered
+- failed attempts and why they failed
+- errors and resolutions
+- unresolved risks
+- concrete next steps
 
-**Slug rules**:
-- Korean characters allowed
-- Spaces → hyphens
-- Strip only `\ / : * ? " < > |`
-- Max 60 chars
-- If empty after stripping, use first 8 chars of session id or "세션-기록"
-
-**Document template**:
-
-```markdown
----
-type: {session-log | decision | troubleshooting | meeting-notes}
-date: {ISO-8601 with HH:mm}
-topic: "{topic from 3a}"
-category: {세션기록 | 의사결정 | 트러블슈팅 | 회의록}
-status: {done | in-progress | decided | resolved}
-participants: [Claude, User]
-services: {tech_stack and service names from analysis}
-tags: {auto-generated keywords}
-related_docs: {array of vault-relative paths from Step 4}
-# Evidence-backed extensions:
-schema_version: "evidence-v1"
-git_repo: "{absolute path of project, or 'n/a'}"
-git_branch: "{current branch, or 'n/a'}"
-git_unavailable: {true | false}
-diff_truncated: {true | false}
-# Privacy extensions (v0.4):
-redacted_count: {N}
-redacted_categories: [api-key, credential, pii]
-redaction_skipped: {N}
-changed_files:
-  - path: "src/auth/jwt.ts"
-    lines_added: 87
-    lines_removed: 12
-key_decisions:
-  - decision: "..."
-    alternatives_considered: ["..."]
-    why_chosen: "..."
-failed_attempts:
-  - tried: "..."
-    why_failed: "..."
-errors_encountered:
-  - error: "..."
-    where: "..."
-    resolution: "..."
-unresolved_risks:
-  - "..."
-next_steps:
-  - "..."
----
-
-# {topic}
-
-## 요약
-{1-2 sentence summary in Korean — what was accomplished and what state things are in now}
-
-## 주요 결정
-{For each entry in key_decisions:}
-- **{decision}** — 선택 이유: {why_chosen}. 검토한 대안: {alternatives_considered.join(", ")}.
-{If empty: write "이 세션에서 특별한 아키텍처 결정은 없었습니다."}
-
-## 시도했지만 실패한 접근
-{For each entry in failed_attempts:}
-- {tried} → {why_failed}
-{If empty: omit this section entirely.}
-
-## 발생한 에러
-{For each entry in errors_encountered:}
-- `{error}` ({where})
-  → 해결: {resolution}
-{If empty: omit this section.}
-
-## 변경된 파일
-{For each entry in changed_files:}
-- `{path}` (+{lines_added} / -{lines_removed})
-
-{If untracked_files exist:}
-**신규 파일:**
-- `{path}` (untracked)
-
-## Diff 요약
-```diff
-{diff_excerpt — first 300 lines of git diff}
-```
-{If diff_truncated: "_(전체 diff는 git에 보관됨. `git diff HEAD~1` 으로 확인 가능)_"}
-
-## 미해결 리스크
-{For each entry in unresolved_risks:}
-- ⚠️ {risk}
-{If empty: write "현재 알려진 미해결 리스크 없음."}
-
-## 다음 단계
-{For each entry in next_steps:}
-- [ ] {step}
-{If empty: omit this section.}
-
-## 관련 문서
-{For each entry in related_docs:}
-- [[{vault-relative path without .md}]]
-{If empty: omit this section.}
-```
-
-### Step 6: Git Commit (vault-side)
-
-If the vault is a git repository:
+Then run the helper:
 
 ```bash
-cd "$OBSIDIAN_VAULT"
-git add "작업기록/{category}/{YYYY-MM-DD}_{slug}.md"
-git commit -m "memory: {category} — {topic}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/vault-ops.mjs" session-save \
+  --topic "<topic>" \
+  --detail "<summary with failed attempts, errors, risks, and outcome>" \
+  --category "<세션기록|의사결정|트러블슈팅|회의록>" \
+  --type "<session-log|decision|troubleshooting|meeting-notes>" \
+  --project-root "$(pwd)" \
+  --decision "<decision>" \
+  --next-step "<next step>" \
+  --file "<path>" \
+  --service "<service>" \
+  --related-doc "<vault-relative-path>"
 ```
 
-If the vault is not a git repo, skip the commit and note "_(Git 미사용 — 수동 백업 권장)_" in the success message.
+The helper chooses the final file path, slug, frontmatter, evidence section, related
+wikilinks, redaction metadata, and vault-side commit behavior. Never stage or commit
+vault files manually from this skill.
 
-### Step 7: Confirm
+### Step 6: Confirm
 
 Print:
 
 ```
-✅ 메모리 저장 완료: 작업기록/{category}/{YYYY-MM-DD}_{slug}.md
+메모리 저장 완료: {relativePath}
 
 캡처된 evidence:
-  - 변경 파일: {N}개 (+{added}/-{removed})
+  - git 사용 가능: {evidence.gitAvailable}
+  - diff 잘림: {evidence.diffTruncated}
   - 의사결정: {N}개
-  - 실패한 시도: {N}개
-  - 발생한 에러: {N}개
-  - 미해결 리스크: {N}개
   - 다음 단계: {N}개
+  - redaction 적용: {redaction.redactedCount}개
+  - vault git commit: {git.committed or git.reason}
 
 회상하려면: "{topic} 회상해줘" 또는 "/mnemo-vault:recall {keyword}"
 ```
@@ -406,23 +232,22 @@ If user said "session-save skip" at any point, exit silently with no output.
 
 6. **Redaction skip** (v0.4) — config/redaction-rules.json이 없거나 Step 2.5를 건너뛰면 시크릿이 vault에 박힐 수 있다. Vault는 git push될 수 있으므로 영구 노출. 절대 skip 금지.
 
-7. **모든 패턴 자동 마스킹** (v0.4) — confidence < 0.9 규칙은 사용자 확인. UUID, 내부 IP 등은 메모리 가치가 있을 수 있음. 보수적이되 무차별적이지 않게.
+7. **helper 우회** (v0.4.1) — 직접 Markdown을 쓰면 redaction/evidence metadata와 collision-safe write가 빠진다. 모든 저장은 helper로만 한다.
 
 8. **redacted_count 누락** (v0.4) — frontmatter에 redaction 메타데이터가 없으면 회상 시 신뢰도 평가 불가. 0이라도 명시.
 
-## Helper Command (optional — for complex sessions)
+## Helper Command (required write path)
 
-If the conversation analysis is complex, you can offload mechanical extraction to:
+After conversation analysis, write through:
 
 ```bash
-node scripts/vault-ops.mjs session-save \
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/vault-ops.mjs" session-save \
   --topic "<topic>" \
   --category "의사결정" \
   --type "decision" \
-  --schema-version "evidence-v1" \
-  --evidence-json "<path to JSON file with key_decisions, failed_attempts, etc.>"
+  --project-root "$(pwd)" \
+  --decision "<decision>" \
+  --next-step "<next step>"
 ```
 
-This script handles slug generation, frontmatter serialization, and git commit. Use it when manual writing of the YAML frontmatter is error-prone (e.g., decisions with complex nested data).
-
-For simple sessions, direct Write tool is faster.
+This script handles slug generation, frontmatter serialization, redaction metadata, git evidence capture, and safe git commit. Use it for all writes so the privacy guard is not bypassed.

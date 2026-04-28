@@ -20,14 +20,14 @@
 
 vault는 **git push될 가능성이 매우 높음** (팀 공유, 백업). 한번 박힌 시크릿은 git history에서 영원히 살아남음 (rebase 안 하면).
 
-## 3단 방어선
+## 현재 shipped 방어선
 
 ```
 [1] config/redaction-rules.json — 자동 마스킹 (정규식)
-       ↓ (못 잡은 패턴)
-[2] session-save Step 2.5 — 사용자 사전 승인
-       ↓ (의도적으로 노출하는 케이스)
-[3] _private/ 폴더 — Obsidian Bases 검색에서 제외, 별도 git 정책
+       ↓
+[2] session-save Step 2.5 — helper가 redaction metadata 강제 기록
+       ↓
+[3] _private/ 폴더 — 수동 격리 패턴. 자동 라우팅은 v0.5 후보
 ```
 
 ## 1단계: 자동 마스킹 (config/redaction-rules.json)
@@ -48,8 +48,8 @@ vault는 **git push될 가능성이 매우 높음** (팀 공유, 백업). 한번
 | credential | critical | redact |
 | token | high | redact |
 | pii | high | redact |
-| infra | medium | ask |
-| identifier | low | preserve |
+| infra | medium | audit (`auto_apply: false`) |
+| identifier | low | preserve (`auto_apply: false`) |
 
 ### 새 규칙 추가하기
 
@@ -70,20 +70,16 @@ vault는 **git push될 가능성이 매우 높음** (팀 공유, 백업). 한번
 
 추가 후 `/mnemo-vault:privacy-test "<sample text>"` 명령으로 검증 (v0.5에서 자동화 예정).
 
-## 2단계: session-save 사전 승인 (Step 2.5)
+## 2단계: session-save helper redaction (Step 2.5)
 
-confidence 0.7~0.9 규칙은 자동 적용 안 됨 — 사용자에게 확인:
+현재 v0.4.1 helper는 대화형 확인을 하지 않습니다.
 
-```
-⚠️ 의심 패턴 발견 (rule: phone-international, confidence 0.7):
-    "...연락처 +82 10-1234-5678..."
+- `auto_apply: true` 규칙은 노트 작성 전에 마스킹합니다.
+- `auto_apply: false` 규칙은 자동 치환하지 않고 `redaction_skipped`에 카운트합니다.
+- 모든 결과 노트에는 `redacted_count`, `redacted_categories`, `redaction_skipped` metadata가 들어갑니다.
 
-    이 정보를 마스킹할까요?
-    A) 마스킹
-    B) 유지 (의도된 정보)
-```
-
-5개 이상 발견 시 batch 처리 옵션 제공.
+대화형 승인 플로우는 v0.5 후보입니다. 공개 vault로 push하기 전에는
+`redaction_skipped > 0` 노트를 감사하세요.
 
 ## 3단계: `_private/` 폴더 패턴
 
@@ -174,10 +170,12 @@ git push origin --force --all
 
 **문제**: 노트에 "이 형식의 토큰을 받음" 같은 의도된 예시 토큰을 남기고 싶음.
 
-**해결**: Step 2.5에서 사용자가 "유지" 선택. `redaction_skipped` 카운트에 1 추가됨.
+**해결**: 실제 토큰처럼 보이는 문자열 대신 `<EXAMPLE:TOKEN-FORMAT>` 같은 플레이스홀더를 사용.
+`auto_apply: false` 규칙에 걸린 값은 `redaction_skipped` 카운트에 남으므로 push 전 감사.
 
 ## v0.5 후보
 
+- 대화형 redaction 승인 플로우
 - `_private/` 폴더 자동 라우팅 (frontmatter `privacy: private` 필드 인식)
 - 회사 도메인 화이트리스트 설정
 - redaction rule 자동 학습 (사용자가 "유지" 선택한 패턴은 추후 confidence 낮춤)

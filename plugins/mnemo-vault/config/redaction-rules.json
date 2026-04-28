@@ -1,0 +1,245 @@
+{
+  "schema": "mnemo-vault/redaction-rules/v1",
+  "description": "session-save가 evidence 캡처 시 자동 마스킹할 패턴들. 각 규칙은 정규식 + 마스킹 후 표시할 토큰 + 신뢰도 점수.",
+  "philosophy": [
+    "False positive (실제 시크릿 아닌데 마스킹) > False negative (시크릿 누출). 보수적 적용.",
+    "마스킹은 원본 길이를 유지하지 않음 — '<REDACTED:type>' 토큰으로 명시적 치환.",
+    "현재 helper는 auto_apply=true 규칙만 자동 적용하고, auto_apply=false 매치는 redaction_skipped로 감사 대상화함.",
+    "마스킹 적용 시 frontmatter에 'redacted_count', 'redacted_categories', 'redaction_skipped' 필드 자동 추가."
+  ],
+  "rules": [
+    {
+      "id": "openai-api-key",
+      "pattern": "sk-[a-zA-Z0-9_-]{20,}",
+      "mask": "<REDACTED:openai-key>",
+      "confidence": 0.99,
+      "auto_apply": true,
+      "category": "api-key",
+      "note": "sk-..., sk-proj-..., sk-org-... 모두 커버 (하이픈/언더스코어 포함)"
+    },
+    {
+      "id": "anthropic-api-key",
+      "pattern": "sk-ant-[a-zA-Z0-9-]{40,}",
+      "mask": "<REDACTED:anthropic-key>",
+      "confidence": 0.99,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "github-token-classic",
+      "pattern": "ghp_[a-zA-Z0-9]{36,}",
+      "mask": "<REDACTED:github-token>",
+      "confidence": 0.99,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "github-token-fine",
+      "pattern": "github_pat_[A-Z0-9]{22}_[a-zA-Z0-9]{59}",
+      "mask": "<REDACTED:github-pat>",
+      "confidence": 0.99,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "aws-access-key",
+      "pattern": "AKIA[0-9A-Z]{16}",
+      "mask": "<REDACTED:aws-key>",
+      "confidence": 0.99,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "aws-secret-key",
+      "pattern": "[A-Za-z0-9/+=]{40}",
+      "mask": "<REDACTED:aws-secret-candidate>",
+      "confidence": 0.5,
+      "auto_apply": false,
+      "category": "api-key",
+      "note": "40자 base64는 false positive 매우 많음. context 검사 필요."
+    },
+    {
+      "id": "stripe-key",
+      "pattern": "(sk|pk|rk)_(test|live)_[a-zA-Z0-9]{24,}",
+      "mask": "<REDACTED:stripe-key>",
+      "confidence": 0.98,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "slack-token",
+      "pattern": "xox[baprs]-[a-zA-Z0-9-]{10,48}",
+      "mask": "<REDACTED:slack-token>",
+      "confidence": 0.97,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "google-api-key",
+      "pattern": "AIza[0-9A-Za-z_-]{35}",
+      "mask": "<REDACTED:google-api-key>",
+      "confidence": 0.97,
+      "auto_apply": true,
+      "category": "api-key"
+    },
+    {
+      "id": "jwt-token",
+      "pattern": "eyJ[a-zA-Z0-9_-]+\\.eyJ[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+",
+      "mask": "<REDACTED:jwt>",
+      "confidence": 0.95,
+      "auto_apply": true,
+      "category": "token",
+      "note": "실제 토큰값. JWT 구조 자체에 대한 의사결정 노트는 토큰 없이 작성하므로 이슈 없음."
+    },
+    {
+      "id": "private-key-pem",
+      "pattern": "-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----[\\s\\S]+?-----END (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
+      "mask": "<REDACTED:private-key-pem>",
+      "confidence": 1.0,
+      "auto_apply": true,
+      "category": "private-key"
+    },
+    {
+      "id": "ssh-private-key",
+      "pattern": "ssh-(rsa|ed25519|ecdsa) [A-Za-z0-9+/]+",
+      "mask": "<REDACTED:ssh-key-candidate>",
+      "confidence": 0.6,
+      "auto_apply": false,
+      "category": "private-key",
+      "note": "공개키일 수도 있음. 사용자 확인."
+    },
+    {
+      "id": "password-assignment",
+      "pattern": "(password|passwd|pwd|secret)\\s*[:=]\\s*[\"']?([^\\s\"']{8,})[\"']?",
+      "mask": "<REDACTED:password-assignment>",
+      "confidence": 0.85,
+      "auto_apply": true,
+      "category": "credential",
+      "note": "코드에서 password 변수 할당. 변수 이름 맥락으로 판단."
+    },
+    {
+      "id": "env-var-assignment",
+      "pattern": "(SECRET|TOKEN|KEY|PASSWORD|API)_[A-Z_]*\\s*=\\s*[\"']?([a-zA-Z0-9_/+=-]{16,})[\"']?",
+      "mask": "<REDACTED:env-secret>",
+      "confidence": 0.8,
+      "auto_apply": true,
+      "category": "credential",
+      "note": "환경변수에 시크릿 할당하는 패턴. .env 파일 또는 export 문."
+    },
+    {
+      "id": "database-url",
+      "pattern": "(postgresql|postgres|mysql|mongodb|redis)://[^\\s]*:[^\\s]*@[^\\s]+",
+      "mask": "<REDACTED:database-url-with-credentials>",
+      "confidence": 0.95,
+      "auto_apply": true,
+      "category": "credential",
+      "note": "DB connection string with embedded password."
+    },
+    {
+      "id": "email-personal",
+      "pattern": "[a-zA-Z0-9._%+-]+@(gmail|naver|kakao|daum|hanmail|outlook|icloud|hotmail|yahoo)\\.(com|net|kr)",
+      "mask": "<REDACTED:personal-email>",
+      "confidence": 0.7,
+      "auto_apply": false,
+      "category": "pii",
+      "note": "개인 이메일 도메인만. 회사 이메일은 작업 컨텍스트에 필요할 수 있음."
+    },
+    {
+      "id": "phone-korean",
+      "pattern": "01[016789]-?\\d{3,4}-?\\d{4}",
+      "mask": "<REDACTED:phone>",
+      "confidence": 0.85,
+      "auto_apply": true,
+      "category": "pii"
+    },
+    {
+      "id": "phone-international",
+      "pattern": "\\+\\d{1,3}[\\s-]?\\d{1,4}[\\s-]?\\d{3,4}[\\s-]?\\d{3,4}",
+      "mask": "<REDACTED:phone-intl>",
+      "confidence": 0.7,
+      "auto_apply": false,
+      "category": "pii"
+    },
+    {
+      "id": "ssn-korean",
+      "pattern": "\\d{6}-?[1-4]\\d{6}",
+      "mask": "<REDACTED:ssn-kr>",
+      "confidence": 0.95,
+      "auto_apply": true,
+      "category": "pii",
+      "note": "주민등록번호 패턴. 코드에 등장하면 거의 확실히 시크릿."
+    },
+    {
+      "id": "credit-card",
+      "pattern": "\\b(?:\\d{4}[\\s-]?){3}\\d{4}\\b",
+      "mask": "<REDACTED:credit-card>",
+      "confidence": 0.85,
+      "auto_apply": true,
+      "category": "pii"
+    },
+    {
+      "id": "bearer-token",
+      "pattern": "Bearer\\s+[a-zA-Z0-9_/+=.-]{20,}",
+      "mask": "Bearer <REDACTED:bearer-token>",
+      "confidence": 0.95,
+      "auto_apply": true,
+      "category": "token"
+    },
+    {
+      "id": "ip-private",
+      "pattern": "\\b(10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})\\b",
+      "mask": "<REDACTED:internal-ip>",
+      "confidence": 0.6,
+      "auto_apply": false,
+      "category": "infra",
+      "note": "내부 IP. 일부 디버깅 노트에서는 보존 가치가 있을 수 있음."
+    },
+    {
+      "id": "internal-hostname",
+      "pattern": "\\b[a-z0-9-]+\\.(internal|local|corp)\\b",
+      "mask": "<REDACTED:internal-host>",
+      "confidence": 0.7,
+      "auto_apply": false,
+      "category": "infra"
+    },
+    {
+      "id": "uuid-token-suspicious",
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "mask": "<UUID-PRESERVED>",
+      "confidence": 0.3,
+      "auto_apply": false,
+      "category": "identifier",
+      "note": "UUID는 일반적으로 PII 아님. DB 레코드 ID 등은 메모리에 보존 가치. 마스킹 안 함."
+    }
+  ],
+  "categories": {
+    "api-key": {
+      "severity": "critical",
+      "default_action": "redact"
+    },
+    "private-key": {
+      "severity": "critical",
+      "default_action": "redact"
+    },
+    "credential": {
+      "severity": "critical",
+      "default_action": "redact"
+    },
+    "token": {
+      "severity": "high",
+      "default_action": "redact"
+    },
+    "pii": {
+      "severity": "high",
+      "default_action": "redact"
+    },
+    "infra": {
+      "severity": "medium",
+      "default_action": "ask"
+    },
+    "identifier": {
+      "severity": "low",
+      "default_action": "preserve"
+    }
+  }
+}
