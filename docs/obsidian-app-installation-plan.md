@@ -420,7 +420,7 @@ Repo files inspected:
 - `commands/vault.md`
 - `skills/recall/SKILL.md`
 - `skills/session-save/SKILL.md`
-- `skills/obsidian-vault-manager/SKILL.md`
+- `skills/vault-manager/SKILL.md`
 - `hooks/hooks.json`
 - `hooks/stop-hook.sh`
 - `scripts/install.sh`

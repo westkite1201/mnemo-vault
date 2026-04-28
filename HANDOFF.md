@@ -33,7 +33,7 @@ Implement mockups/drafts for the following missing core plugin components accord
 2. **Core Skill Prompt Files**
    - `skills/recall/SKILL.md` (Logic for recalling past information)
    - `skills/session-save/SKILL.md` (Logic for saving work records)
-   - `skills/obsidian-vault-manager/SKILL.md` (Logic for organizing documents)
+   - `skills/vault-manager/SKILL.md` (Logic for organizing documents)
 3. **Hook Scripts**
    - `hooks/stop-hook.sh` (Recommend saving on session stop)
 

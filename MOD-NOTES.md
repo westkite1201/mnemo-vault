@@ -225,7 +225,7 @@ PROJECT_TYPE=content ✅
 
 - **Frontmatter `schema_version: "evidence-v1"`** 추가 — 기존 노트(schema_version 없음)는 v0 시그니처로 인식
 - recall은 v0와 v1 노트 모두 읽을 수 있음 (v0는 `key_decisions` 등 새 필드가 없을 뿐)
-- **다운그레이드 가능**: setup.original.md, SKILL.original.md 백업본으로 롤백 가능
+- **다운그레이드 가능**: _archive/ 폴더의 .original.md 백업본으로 롤백 가능
 
 ---
 
