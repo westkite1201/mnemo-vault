@@ -147,4 +147,3 @@ claude plugin list
 목록에 `mnemo-vault`가 있으면 설치된 상태입니다.
 
 Codex는 현재 CLI에 설치 목록 조회 명령이 없을 수 있습니다. 이 경우 `/plugins` 화면에서 `mnemo-vault` 설치 여부를 확인하세요.
-
