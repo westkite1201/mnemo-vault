@@ -29,6 +29,7 @@
 
 <p align="center">
   <a href="#-quick-start">Quick Start</a> ·
+  <a href="USAGE.md">Usage</a> ·
   <a href="#-why-mnemo-vault">Why</a> ·
   <a href="#%EF%B8%8F-how-it-works">How It Works</a> ·
   <a href="#-commands">Commands</a> ·
@@ -78,6 +79,8 @@ Most AI coding agents start every session with a blank slate.
 ---
 
 ## ⚡ Quick Start
+
+For the short practical setup and daily-use flow, see [`USAGE.md`](USAGE.md).
 
 ### Claude Code
 
