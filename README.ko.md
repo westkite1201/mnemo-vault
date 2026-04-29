@@ -29,6 +29,7 @@
 
 <p align="center">
   <a href="#-빠른-시작-quick-start">빠른 시작</a> ·
+  <a href="USAGE.md">사용법</a> ·
   <a href="#-도입-이유">도입 이유</a> ·
   <a href="#%EF%B8%8F-작동-원리">작동 원리</a> ·
   <a href="#-명령어">명령어</a> ·
@@ -80,6 +81,8 @@ AI 코딩 에이전트들은 영리하지만 기억력이 짧습니다. Mnemo-va
 ---
 
 ## ⚡ 빠른 시작 (Quick Start)
+
+설치 후 실제 프로젝트에서 쓰는 흐름은 [`USAGE.md`](USAGE.md)에 짧게 정리되어 있습니다.
 
 ### Claude Code
 
