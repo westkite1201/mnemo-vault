@@ -644,6 +644,8 @@ async function maybeWriteConfigPointer(state, vaultRoot, vaultRealPath) {
   const value = {
     schema: CODEX_CONFIG_SCHEMA,
     createdBy: CODEX_CONFIG_CREATED_BY,
+    defaultVaultPath: state.vaultRootPath || vaultRoot,
+    defaultVaultRealPath: state.vaultRootRealPath || vaultRealPath,
     vaultPath: state.vaultRootPath || vaultRoot,
     vaultRealPath: state.vaultRootRealPath || vaultRealPath,
     projectPath: vaultRoot,
@@ -684,7 +686,7 @@ async function completionStatus(vaultRealPath, state) {
   const resolved = await resolveVault({ env: process.env, home: args.home });
   if (resolved.ok && resolved.vaultRealPath === vaultRealPath) return "complete";
   if (state.codexConfigPointer.created) {
-    const pointerResolved = await resolveVault({ env: {}, home: args.home });
+    const pointerResolved = await resolveVault({ env: {}, home: args.home, cwd: state.vaultPath });
     if (pointerResolved.ok && pointerResolved.vaultRealPath === vaultRealPath) return "complete";
   }
   return "action_required_env";
