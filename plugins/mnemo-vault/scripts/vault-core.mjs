@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep, win32 } from "node:path";
 
@@ -71,7 +71,7 @@ export function codexConfigPath(home = homedir()) {
 }
 
 export async function readSetupState(vaultRoot) {
-  const statePath = join(vaultRoot, ".mnemo-vault", "setup-state.json");
+  const statePath = setupStatePath(vaultRoot);
   const issues = [];
   const state = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
   return { statePath, state, issues };
@@ -83,6 +83,10 @@ export function setupStatePath(vaultRoot) {
 
 export function catalogPath(vaultRoot) {
   return join(vaultRoot, ".mnemo-vault", "session-catalog.json");
+}
+
+export function defaultProjectRelativePath(projectName) {
+  return `Projects/${sanitizePathSegment(projectName, "Project")}`;
 }
 
 export function normalizeVaultRelativePath(input) {
@@ -175,14 +179,28 @@ export async function resolveVault(options = {}) {
   if (projectPointerPath) {
     const projectPointer = await readCodexHooksPointer(projectPointerPath, "project Codex hooks pointer", issues);
     if (projectPointer) {
-      candidates.push({ source: "projectCodexPointer", path: projectPointer.vaultPath, configPath: projectPointerPath });
+      candidates.push({
+        source: "projectCodexPointer",
+        path: projectPointer.vaultPath,
+        configPath: projectPointerPath,
+        pointer: projectPointer,
+        projectRelativePath: projectPointer.projectRelativePath || "",
+        setupStatePath: projectPointer.setupStatePath || "",
+      });
     }
   }
 
   const userPointerPath = join(home, ".codex", "mnemo-vault.local.json");
   const userPointer = await readCodexHooksPointer(userPointerPath, "user Codex hooks pointer", issues);
   if (userPointer) {
-    candidates.push({ source: "userCodexPointer", path: userPointer.vaultPath, configPath: userPointerPath });
+    candidates.push({
+      source: "userCodexPointer",
+      path: userPointer.vaultPath,
+      configPath: userPointerPath,
+      pointer: userPointer,
+      projectRelativePath: userPointer.projectRelativePath || "",
+      setupStatePath: userPointer.setupStatePath || "",
+    });
   }
 
   const configPath = codexConfigPath(home);
@@ -194,7 +212,14 @@ export async function resolveVault(options = {}) {
     config.approvedAt &&
     config.vaultPath
   ) {
-    candidates.push({ source: "codexConfigPointer", path: config.vaultPath, configPath });
+    candidates.push({
+      source: "codexConfigPointer",
+      path: config.vaultPath,
+      configPath,
+      pointer: config,
+      projectRelativePath: config.projectRelativePath || "",
+      setupStatePath: config.setupStatePath || "",
+    });
   } else if (config) {
     issues.push("codex config pointer exists but was not created by approved Codex setup");
   }
@@ -209,7 +234,16 @@ export async function resolveVault(options = {}) {
       continue;
     }
 
-    const { state, statePath, issues: stateIssues } = await readSetupState(candidateRealPath);
+    const {
+      state,
+      statePath,
+      projectPath,
+      projectRealPath,
+      vaultRootPath,
+      vaultRootRealPath,
+      projectRelativePath,
+      issues: stateIssues,
+    } = await resolveSetupStateForCandidate(candidatePath, candidateRealPath, candidate);
     if (stateIssues.length > 0 || !state) {
       issues.push(...stateIssues);
       continue;
@@ -218,16 +252,23 @@ export async function resolveVault(options = {}) {
       issues.push(`setup-state schema mismatch: ${state.schema || ""}`);
       continue;
     }
-    if (state.vaultRealPath !== candidateRealPath) {
+    if (state.vaultRealPath !== projectRealPath) {
       issues.push("setup-state vaultRealPath does not match candidate realpath");
+      continue;
+    }
+    if (state.vaultRootRealPath && state.vaultRootRealPath !== vaultRootRealPath) {
+      issues.push("setup-state vaultRootRealPath does not match candidate vault root");
       continue;
     }
 
     return {
       ok: true,
       source: candidate.source,
-      vaultPath: candidatePath,
-      vaultRealPath: candidateRealPath,
+      vaultPath: projectPath,
+      vaultRealPath: projectRealPath,
+      vaultRootPath,
+      vaultRootRealPath,
+      projectRelativePath,
       setupStatePath: statePath,
       setupState: state,
       issues,
@@ -274,6 +315,97 @@ async function readCodexHooksPointer(pointerPath, label, issues) {
     return null;
   }
   return pointer;
+}
+
+export async function resolveSetupStateForCandidate(candidatePath, candidateRealPath, candidate = {}) {
+  const issues = [];
+  const explicitStatePath = candidate.setupStatePath || candidate.pointer?.setupStatePath || "";
+  const projectRelativePath = candidate.projectRelativePath || candidate.pointer?.projectRelativePath || "";
+
+  if (explicitStatePath) {
+    const statePath = resolve(explicitStatePath);
+    const state = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
+    if (!state) return { state: null, statePath, issues };
+    const located = await locateStatePaths(candidatePath, candidateRealPath, state, statePath);
+    return { state, statePath, issues, ...located };
+  }
+
+  if (projectRelativePath) {
+    const normalized = normalizeVaultRelativePath(projectRelativePath);
+    const projectPath = join(candidatePath, ...normalized.split("/"));
+    const statePath = setupStatePath(projectPath);
+    const state = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
+    if (!state) return { state: null, statePath, issues };
+    const located = await locateStatePaths(candidatePath, candidateRealPath, state, statePath);
+    return { state, statePath, issues, ...located };
+  }
+
+  const directStatePath = setupStatePath(candidatePath);
+  const directState = await readJsonObjectIfExists(directStatePath, "setup-state.json", [], false);
+  if (directState) {
+    const located = await locateStatePaths(candidatePath, candidateRealPath, directState, directStatePath);
+    return { state: directState, statePath: directStatePath, issues, ...located };
+  }
+
+  const projectStates = await discoverProjectSetupStates(candidatePath);
+  if (projectStates.length === 1) {
+    const discovered = projectStates[0];
+    const state = await readJsonObjectIfExists(discovered.statePath, "setup-state.json", issues, true);
+    if (!state) return { state: null, statePath: discovered.statePath, issues };
+    const located = await locateStatePaths(candidatePath, candidateRealPath, state, discovered.statePath);
+    return { state, statePath: discovered.statePath, issues, ...located };
+  }
+  if (projectStates.length > 1) {
+    issues.push("multiple mnemo-vault projects found; use a Codex project pointer or pass the project folder directly");
+  } else {
+    issues.push("setup-state.json is missing");
+  }
+  return { state: null, statePath: directStatePath, issues };
+}
+
+async function discoverProjectSetupStates(vaultRoot) {
+  const projectsDir = join(vaultRoot, "Projects");
+  if (!(await pathExists(projectsDir))) return [];
+  const entries = await readdir(projectsDir, { withFileTypes: true });
+  const states = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const projectPath = join(projectsDir, entry.name);
+    const statePath = setupStatePath(projectPath);
+    if (await pathExists(statePath)) {
+      states.push({
+        projectPath,
+        projectRelativePath: `Projects/${entry.name}`,
+        statePath,
+      });
+    }
+  }
+  return states;
+}
+
+async function locateStatePaths(candidatePath, candidateRealPath, state, statePath) {
+  const projectPath = state.vaultPath
+    ? resolve(expandHome(state.vaultPath))
+    : resolve(dirname(dirname(statePath)));
+  const projectRealPath = await realpath(projectPath);
+  const vaultRootPath = state.vaultRootPath
+    ? resolve(expandHome(state.vaultRootPath))
+    : candidateRealPath === projectRealPath
+      ? candidatePath
+      : candidatePath;
+  const vaultRootRealPath = state.vaultRootRealPath
+    ? state.vaultRootRealPath
+    : candidateRealPath === projectRealPath
+      ? projectRealPath
+      : candidateRealPath;
+  const projectRelativePath = state.projectRelativePath || relative(vaultRootPath, projectPath).replace(/\\/g, "/");
+  return {
+    projectPath,
+    projectRealPath,
+    vaultRootPath,
+    vaultRootRealPath,
+    projectRelativePath,
+  };
 }
 
 export function sanitizePathSegment(input, fallback = "untitled") {

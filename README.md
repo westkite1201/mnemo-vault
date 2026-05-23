@@ -56,7 +56,7 @@
 **Mnemo-vault transforms Claude Code / Codex into agents with infinite memory.**
 
 AI coding agents are brilliant but amnesiac. Mnemo-vault bridges this gap by integrating an Obsidian vault directly into your workflow.
-**Auto-analysis setup → evidence-backed session records → ranked recall** — a full memory lifecycle, with automatic secret redaction so credentials never leak into your vault.
+**Auto-analysis setup → project folder inside one Obsidian vault → evidence-backed session records → ranked recall** — a full memory lifecycle, with automatic secret redaction so credentials never leak into your vault.
 
 > **About the name**: *Mnemo* (Greek Μνήμη — the goddess of memory) + *Vault* (a secure store).
 > "The vault of memory" — symbolizing the AI agent's permanent recall.
@@ -133,7 +133,7 @@ $mnemo-vault-recall Find our prior vault-layout decision.
    - README + dirs + git history with no code signals → `content` (notes/learning repo)
    - None of the above → `new` (1 fallback question)
 3. **Phase 2** — `vault-architect` agent proposes a folder tree from the analysis
-4. **One user confirmation** → mkdir
+4. **One user confirmation** → create/update `Projects/<project>/` inside the selected vault
 5. (Optional) Obsidian Git mode (`safe` / `manual` / `team-sync`) — separate approval
 6. (Optional) `/mnemo-vault:restore-history` to import past Claude/Codex sessions
 
@@ -155,7 +155,7 @@ The original v0.1 6-round interview is deprecated but preserved as an edge-case 
 
 | Phase | Action | Command |
 | :--- | :--- | :--- |
-| **Initialize** | Auto-analyze project identity → tailored vault tree | `setup` (auto-analysis + vault-architect) |
+| **Initialize** | Auto-analyze project identity → tailored project folder inside one vault | `setup` (auto-analysis + vault-architect) |
 | **Work** | Recall past decisions / failures / risks via ranked local search | `recall` (3-stage hybrid) |
 | **Document** | On session end, capture git diff + decisions + failures + risks | `session-save` (evidence-backed + auto-redaction) |
 | **Verify** | Quantify recall quality and memory-system health | `eval`, `health` |
@@ -308,7 +308,7 @@ Codex-only:
 | **v0.2** | Auto-analysis setup + evidence-backed session-save | ✅ |
 | **v0.3** | Ranked recall + eval harness + health diagnostics | ✅ |
 | **v0.4** | Hygiene + redaction + PRIVACY guide + **mnemo-vault rebrand** | ✅ (current) |
-| v0.5+ | Embedding option, time-series trends, multi-project vault | exploring |
+| v0.5+ | Embedding option, time-series trends, cross-project search UX | exploring |
 
 See [`MOD-NOTES.md`](MOD-NOTES.md) for full details.
 

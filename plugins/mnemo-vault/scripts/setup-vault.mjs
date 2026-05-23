@@ -11,6 +11,7 @@ import {
   SETUP_STATE_SCHEMA,
   codexConfigPath,
   contentHash,
+  defaultProjectRelativePath,
   expandHome,
   fileContentHash,
   isInsidePath,
@@ -18,6 +19,7 @@ import {
   nowIso,
   pathExists,
   readJsonObjectIfExists,
+  resolveSetupStateForCandidate,
   resolveVault,
   sanitizePathSegment,
   setupStatePath,
@@ -88,6 +90,7 @@ function parseArgs(argv) {
     obsidianGit: "skip",
     applyMissing: false,
     preflightJson: "",
+    projectRelativePath: "",
     home: process.env.HOME || homedir(),
   };
 
@@ -106,6 +109,7 @@ function parseArgs(argv) {
     else if (arg === "--obsidian-git") parsed.obsidianGit = argv[++index] || "skip";
     else if (arg === "--apply-missing") parsed.applyMissing = true;
     else if (arg === "--preflight-json") parsed.preflightJson = argv[++index] || "";
+    else if (arg === "--project-dir") parsed.projectRelativePath = argv[++index] || "";
     else if (arg === "--home") parsed.home = argv[++index] || parsed.home;
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -119,7 +123,9 @@ async function dryRun() {
     schema: SETUP_STATE_SCHEMA,
     action: "dry-run",
     status: "planned",
+    vaultRootPath: plan.vaultRootPath,
     vaultPath: plan.vaultPath,
+    projectRelativePath: plan.projectRelativePath,
     projectName: plan.projectName,
     serviceRoot: plan.serviceRoot,
     knowledgeDomains: plan.knowledgeDomains,
@@ -172,7 +178,7 @@ async function applySetup() {
     const gitState = await maybeInitializeGit(vaultRoot, state);
     state.git = gitState;
     state = await maybeWriteConfigPointer(state, vaultRoot, state.vaultRealPath);
-    state.envVar = await buildEnvState(state.vaultRealPath, state.vaultPath);
+    state.envVar = await buildEnvState(state.vaultRealPath, state.vaultPath, state.vaultRootRealPath, state.vaultRootPath);
     state.status = await completionStatus(state.vaultRealPath, state);
     state.updatedAt = nowIso();
     await writeState(vaultRoot, state);
@@ -223,7 +229,7 @@ async function attachSetup() {
 
   state = await hydrateAttachState(vaultRoot, state);
   state = await maybeWriteConfigPointer(state, vaultRoot, state.vaultRealPath);
-  state.envVar = await buildEnvState(state.vaultRealPath, state.vaultPath);
+  state.envVar = await buildEnvState(state.vaultRealPath, state.vaultPath, state.vaultRootRealPath, state.vaultRootPath);
   state.status = state.managedArtifacts.every((entry) => entry.applied)
     ? await completionStatus(state.vaultRealPath, state)
     : "in_progress";
@@ -243,7 +249,10 @@ async function normalizeSetupInput(options = {}) {
     throw new Error("at least two --domain values are required");
   }
 
-  const vaultPath = resolve(expandHome(args.vaultPath || join(args.home, "Documents", "Obsidian", sanitizePathSegment(projectName)), args.home));
+  const serviceRoot = sanitizePathSegment(projectName, "Project");
+  const vaultRootPath = resolve(expandHome(args.vaultPath || join(args.home, "Documents", "Obsidian", "Mnemo"), args.home));
+  const projectRelativePath = normalizeVaultRelativePath(args.projectRelativePath || defaultProjectRelativePath(projectName));
+  const vaultPath = join(vaultRootPath, ...projectRelativePath.split("/"));
   const preflight = await parsePreflight(args.preflightJson);
   if (options.requirePreflight) {
     ensurePreflightCompleted(preflight);
@@ -251,8 +260,10 @@ async function normalizeSetupInput(options = {}) {
 
   return {
     vaultPath,
+    vaultRootPath,
+    projectRelativePath,
     projectName,
-    serviceRoot: sanitizePathSegment(projectName, "Project"),
+    serviceRoot,
     knowledgeDomains,
     description: args.description,
     techStack: uniqueValues(args.techStack),
@@ -278,7 +289,6 @@ function buildPlan(input) {
     "_bases",
     "scripts",
     "scripts/team-setup",
-    ".obsidian",
   ].map((relativePath) => artifact(relativePath, "dir", "setup"));
 
   const fileArtifacts = [
@@ -325,11 +335,14 @@ function buildInitialState(plan, vaultRealPath, createdAt) {
     projectName: plan.projectName,
     vaultPath: plan.vaultPath,
     vaultRealPath,
+    vaultRootPath: plan.vaultRootPath,
+    vaultRootRealPath: plan.vaultRootRealPath || plan.vaultRootPath,
+    projectRelativePath: plan.projectRelativePath,
     knowledgeDomains: plan.knowledgeDomains,
     preflight: plan.preflight,
     envVar: {
       name: "OBSIDIAN_VAULT",
-      expectedValue: plan.vaultPath,
+      expectedValue: plan.vaultRootPath,
       currentProcessMatches: false,
       shellProfileMutation: "not-applied",
     },
@@ -562,10 +575,10 @@ manually in the current shell before using mnemo-vault skills.
 
 function treeDiagram(plan) {
   const domainLines = plan.knowledgeDomains.map((domain, index) => {
-    const branch = index === plan.knowledgeDomains.length - 1 ? "    └──" : "    ├──";
+    const branch = index === plan.knowledgeDomains.length - 1 ? "    │   └──" : "    │   ├──";
     return `${branch} ${domain}/`;
   });
-  return ["```text", `${plan.projectName}/`, `├── ${plan.serviceRoot}/`, ...domainLines, "├── 작업기록/", "│   ├── 세션기록/", "│   ├── 의사결정/", "│   ├── 트러블슈팅/", "│   └── 회의록/", "├── _templates/", "│   └── 작업기록/", "├── _bases/", "├── scripts/team-setup/", "├── .obsidian/", "└── README.md", "```"].join("\n");
+  return ["```text", "Obsidian Vault/", `└── ${plan.projectRelativePath}/`, `    ├── ${plan.serviceRoot}/`, ...domainLines, "    ├── 작업기록/", "    │   ├── 세션기록/", "    │   ├── 의사결정/", "    │   ├── 트러블슈팅/", "    │   └── 회의록/", "    ├── _templates/", "    │   └── 작업기록/", "    ├── _bases/", "    ├── scripts/team-setup/", "    └── README.md", "```"].join("\n");
 }
 
 async function maybeInitializeGit(vaultRoot, state) {
@@ -631,8 +644,11 @@ async function maybeWriteConfigPointer(state, vaultRoot, vaultRealPath) {
   const value = {
     schema: CODEX_CONFIG_SCHEMA,
     createdBy: CODEX_CONFIG_CREATED_BY,
-    vaultPath: vaultRoot,
-    vaultRealPath,
+    vaultPath: state.vaultRootPath || vaultRoot,
+    vaultRealPath: state.vaultRootRealPath || vaultRealPath,
+    projectPath: vaultRoot,
+    projectRealPath: vaultRealPath,
+    projectRelativePath: state.projectRelativePath || "",
     approvedAt: nowIso(),
     setupStatePath: setupStatePath(vaultRoot),
   };
@@ -648,15 +664,15 @@ async function maybeWriteConfigPointer(state, vaultRoot, vaultRealPath) {
   };
 }
 
-async function buildEnvState(vaultRealPath, vaultPath) {
+async function buildEnvState(vaultRealPath, vaultPath, vaultRootRealPath = "", vaultRootPath = "") {
   let currentProcessMatches = false;
   if (process.env.OBSIDIAN_VAULT) {
     const candidate = await realpathOrEmpty(resolve(expandHome(process.env.OBSIDIAN_VAULT)));
-    currentProcessMatches = candidate === vaultRealPath;
+    currentProcessMatches = candidate === vaultRealPath || (vaultRootRealPath && candidate === vaultRootRealPath);
   }
   return {
     name: "OBSIDIAN_VAULT",
-    expectedValue: vaultPath,
+    expectedValue: vaultRootPath || vaultPath,
     currentProcessMatches,
     shellProfileMutation: "not-applied",
   };
@@ -675,21 +691,27 @@ async function completionStatus(vaultRealPath, state) {
 }
 
 async function validateSetup(vaultPathInput) {
-  const vaultPath = resolve(expandHome(vaultPathInput || "", args.home));
+  const candidatePath = resolve(expandHome(vaultPathInput || "", args.home));
   const issues = [];
   if (!vaultPathInput) issues.push("--vault or OBSIDIAN_VAULT is required");
-  if (!(await pathExists(vaultPath))) issues.push("vault path does not exist");
-  const statePath = setupStatePath(vaultPath);
-  const state = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
+  if (!(await pathExists(candidatePath))) issues.push("vault path does not exist");
+  const candidateRealPath = await realpathOrEmpty(candidatePath);
+  const located = candidateRealPath
+    ? await resolveSetupStateForCandidate(candidatePath, candidateRealPath)
+    : { state: null, statePath: setupStatePath(candidatePath), issues: [] };
+  issues.push(...(located.issues || []));
+  const state = located.state;
+  const statePath = located.statePath || setupStatePath(candidatePath);
+  const vaultPath = located.projectPath || candidatePath;
+  const real = located.projectRealPath || candidateRealPath;
   if (state) {
     if (state.schema !== SETUP_STATE_SCHEMA) issues.push("setup-state schema mismatch");
-    const real = await realpathOrEmpty(vaultPath);
     if (state.vaultRealPath !== real) issues.push("vaultRealPath mismatch");
     for (const entry of state.managedArtifacts || []) {
       const target = join(vaultPath, ...normalizeVaultRelativePath(entry.relativePath).split("/"));
       if (!(await pathExists(target))) issues.push(`managed artifact missing: ${entry.relativePath}`);
     }
-    const resolved = await resolveVault({ env: process.env, home: args.home });
+    const resolved = await resolveVault({ env: { ...process.env, OBSIDIAN_VAULT: vaultPathInput }, home: args.home });
     if (!resolved.ok || resolved.vaultRealPath !== real) {
       issues.push(...(resolved.issues || []));
       return {
@@ -708,19 +730,28 @@ async function validateSetup(vaultPathInput) {
     status: issues.length > 0 ? "failed" : state.status || "complete",
     issues,
     setupStatePath: statePath,
+    vaultPath,
+    vaultRootPath: state?.vaultRootPath || vaultPath,
+    projectRelativePath: state?.projectRelativePath || "",
     codexHooks: state?.codexHooks || state?.hookPreview || { enabled: false, status: "not-installed" },
   };
 }
 
 async function resumeOrReconcile({ applyMissing, resumeOnly }) {
-  const vaultPath = resolve(expandHome(args.vaultPath || process.env.OBSIDIAN_VAULT || "", args.home));
-  if (!vaultPath) throw new Error("--vault or OBSIDIAN_VAULT is required");
+  const candidatePath = resolve(expandHome(args.vaultPath || process.env.OBSIDIAN_VAULT || "", args.home));
+  if (!candidatePath) throw new Error("--vault or OBSIDIAN_VAULT is required");
   const issues = [];
-  const state = await readJsonObjectIfExists(setupStatePath(vaultPath), "setup-state.json", issues, true);
+  const candidateRealPath = await realpathOrEmpty(candidatePath);
+  const located = candidateRealPath
+    ? await resolveSetupStateForCandidate(candidatePath, candidateRealPath)
+    : { state: null, statePath: setupStatePath(candidatePath), issues: ["vault path does not exist"] };
+  issues.push(...(located.issues || []));
+  const state = located.state;
   if (!state) {
     return { schema: SETUP_STATE_SCHEMA, action: args.action, status: "failed", issues };
   }
-  const vaultRealPath = await realpathOrEmpty(vaultPath);
+  const vaultPath = located.projectPath || candidatePath;
+  const vaultRealPath = located.projectRealPath || candidateRealPath;
   if (state.vaultRealPath !== vaultRealPath) {
     return {
       schema: SETUP_STATE_SCHEMA,
@@ -740,6 +771,8 @@ async function resumeOrReconcile({ applyMissing, resumeOnly }) {
 
   const plan = buildPlan({
     vaultPath,
+    vaultRootPath: state.vaultRootPath || vaultPath,
+    projectRelativePath: state.projectRelativePath || "",
     projectName: state.projectName,
     serviceRoot: sanitizePathSegment(state.projectName, "Project"),
     knowledgeDomains: state.knowledgeDomains || [],
@@ -914,11 +947,14 @@ async function existingArtifactState(vaultRoot, entry, plan) {
 
 async function bootstrapManagedSetup(plan) {
   const vaultRoot = plan.vaultPath;
+  await mkdir(plan.vaultRootPath, { recursive: true });
+  await mkdir(join(plan.vaultRootPath, ".obsidian"), { recursive: true });
   await mkdir(vaultRoot, { recursive: true });
   await mkdir(join(vaultRoot, ".mnemo-vault"), { recursive: true });
   const vaultRealPath = await realpathOrSelf(vaultRoot);
+  const vaultRootRealPath = await realpathOrSelf(plan.vaultRootPath);
   const createdAt = nowIso();
-  let state = buildInitialState(plan, vaultRealPath, createdAt);
+  let state = buildInitialState({ ...plan, vaultRootRealPath }, vaultRealPath, createdAt);
   await writeJsonAtomic(setupStatePath(vaultRoot), state);
   state = await markArtifactApplied(state, vaultRoot, ".mnemo-vault", "");
   state = await markArtifactApplied(
@@ -938,6 +974,9 @@ function setupResult(action, state) {
     status: state.status,
     vaultPath: state.vaultPath,
     vaultRealPath: state.vaultRealPath,
+    vaultRootPath: state.vaultRootPath || state.vaultPath,
+    vaultRootRealPath: state.vaultRootRealPath || state.vaultRealPath,
+    projectRelativePath: state.projectRelativePath || "",
     setupStatePath: setupStatePath(state.vaultPath),
     managedArtifacts: state.managedArtifacts,
     git: state.git,
@@ -979,11 +1018,12 @@ async function hydrateAttachState(vaultRoot, state) {
   const gitInitialized =
     commandExists("git") &&
     run("git", ["-C", vaultRoot, "rev-parse", "--is-inside-work-tree"]).status === 0;
-  const pluginDir = join(vaultRoot, ".obsidian", "plugins", "obsidian-git");
+  const obsidianRoot = state.vaultRootPath || vaultRoot;
+  const pluginDir = join(obsidianRoot, ".obsidian", "plugins", "obsidian-git");
   const manifestPath = join(pluginDir, "manifest.json");
   const mainPath = join(pluginDir, "main.js");
   const stylesPath = join(pluginDir, "styles.css");
-  const communityPath = join(vaultRoot, ".obsidian", "community-plugins.json");
+  const communityPath = join(obsidianRoot, ".obsidian", "community-plugins.json");
   const installed =
     (await pathExists(manifestPath)) &&
     (await pathExists(mainPath)) &&

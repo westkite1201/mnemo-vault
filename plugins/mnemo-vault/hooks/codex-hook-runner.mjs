@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { access, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, parse, resolve, sep } from "node:path";
+import { dirname, join, parse, relative, resolve, sep } from "node:path";
 
 const SETUP_STATE_SCHEMA = "mnemo-vault/setup-state/v1";
 const CODEX_CONFIG_SCHEMA = "mnemo-vault/codex-config/v1";
@@ -111,6 +111,8 @@ async function resolvePointerCandidate(candidate, home) {
     pointerPath: candidate.pointerPath,
     pointer,
     vaultPath: resolve(expandHome(pointer.vaultPath, home)),
+    setupStatePath: pointer.setupStatePath || "",
+    projectRelativePath: pointer.projectRelativePath || "",
   };
 }
 
@@ -122,22 +124,92 @@ async function validateVaultCandidate(candidate, home) {
     return { ok: false };
   }
 
-  const statePath = join(vaultRealPath, ".mnemo-vault", "setup-state.json");
+  const located = await locateSetupState(candidate.vaultPath, vaultRealPath, candidate);
+  if (!located.ok) return { ok: false };
+  const statePath = located.statePath;
   const issues = [];
   const setupState = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
   if (!setupState) return { ok: false };
   if (setupState.schema !== SETUP_STATE_SCHEMA) return { ok: false };
   if (setupState.status !== "complete") return { ok: false };
-  if (setupState.vaultRealPath !== vaultRealPath) return { ok: false };
+  if (setupState.vaultRealPath !== located.projectRealPath) return { ok: false };
 
   return {
     ok: true,
     source: candidate.source,
     pointerPath: candidate.pointerPath || "",
-    vaultPath: candidate.vaultPath,
-    vaultRealPath,
+    vaultPath: located.projectPath,
+    vaultRealPath: located.projectRealPath,
+    vaultRootPath: candidate.vaultPath,
+    vaultRootRealPath: located.vaultRootRealPath,
+    projectRelativePath: located.projectRelativePath,
     setupStatePath: statePath,
     setupState,
+  };
+}
+
+async function locateSetupState(candidatePath, candidateRealPath, candidate) {
+  if (candidate.setupStatePath) {
+    const statePath = resolve(candidate.setupStatePath);
+    if (!(await pathExists(statePath))) return { ok: false };
+    const stateDir = dirname(dirname(statePath));
+    const projectRealPath = await realpath(stateDir);
+    return {
+      ok: true,
+      statePath,
+      projectPath: stateDir,
+      projectRealPath,
+      vaultRootRealPath: candidateRealPath,
+      projectRelativePath: candidate.projectRelativePath || relative(candidatePath, stateDir).replace(/\\/g, "/"),
+    };
+  }
+
+  if (candidate.projectRelativePath) {
+    const projectPath = join(candidatePath, ...candidate.projectRelativePath.split(/[\\/]+/).filter(Boolean));
+    const statePath = join(projectPath, ".mnemo-vault", "setup-state.json");
+    if (!(await pathExists(statePath))) return { ok: false };
+    return {
+      ok: true,
+      statePath,
+      projectPath,
+      projectRealPath: await realpath(projectPath),
+      vaultRootRealPath: candidateRealPath,
+      projectRelativePath: candidate.projectRelativePath,
+    };
+  }
+
+  const directStatePath = join(candidatePath, ".mnemo-vault", "setup-state.json");
+  if (await pathExists(directStatePath)) {
+    return {
+      ok: true,
+      statePath: directStatePath,
+      projectPath: candidatePath,
+      projectRealPath: candidateRealPath,
+      vaultRootRealPath: candidateRealPath,
+      projectRelativePath: "",
+    };
+  }
+
+  const projectsDir = join(candidatePath, "Projects");
+  if (!(await pathExists(projectsDir))) return { ok: false };
+  const entries = await import("node:fs/promises").then((fs) => fs.readdir(projectsDir, { withFileTypes: true }));
+  const matches = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const projectPath = join(projectsDir, entry.name);
+    const statePath = join(projectPath, ".mnemo-vault", "setup-state.json");
+    if (await pathExists(statePath)) {
+      matches.push({ projectPath, statePath, projectRelativePath: `Projects/${entry.name}` });
+    }
+  }
+  if (matches.length !== 1) return { ok: false };
+  return {
+    ok: true,
+    statePath: matches[0].statePath,
+    projectPath: matches[0].projectPath,
+    projectRealPath: await realpath(matches[0].projectPath),
+    vaultRootRealPath: candidateRealPath,
+    projectRelativePath: matches[0].projectRelativePath,
   };
 }
 

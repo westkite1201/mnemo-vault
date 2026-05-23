@@ -70,7 +70,7 @@ The setup skill performs:
 2. project interview
 3. vault structure proposal
 4. dry-run summary
-5. setup-state bootstrap and managed artifact writes
+5. setup-state bootstrap and managed artifact writes under `Projects/<project>/`
 6. optional Obsidian Git choice
 7. validation
 8. official Codex hooks setup
@@ -104,17 +104,18 @@ install official Codex hooks after vault validation.
 Recommended project-local plan:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs plan --mode repo-local --repo-root /path/to/project --vault /path/to/project-vault
+node plugins/mnemo-vault/scripts/codex-hooks.mjs plan --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault
 ```
 
 Apply after explicit approval:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode repo-local --repo-root /path/to/project --vault /path/to/project-vault
+node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault
 ```
 
-The setup skill passes the selected vault path directly. Users do not need to
-set `OBSIDIAN_VAULT` before installing repo-local hooks.
+The setup skill treats the selected path as the Obsidian vault root and stores
+project memory under `Projects/<project>/`. Users do not need to set
+`OBSIDIAN_VAULT` before installing repo-local hooks.
 
 Install modes:
 

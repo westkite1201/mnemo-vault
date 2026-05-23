@@ -17,7 +17,7 @@
 
 import { readFile, readdir, mkdir, writeFile, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { pathExists, writeJsonAtomic, catalogPath, nowIso } from "./vault-core.mjs";
+import { pathExists, writeJsonAtomic, catalogPath, nowIso, resolveVault } from "./vault-core.mjs";
 import {
   discoverRolloutFiles,
   extractRolloutMeta,
@@ -207,10 +207,15 @@ async function restoreSessions() {
     throw new Error("--vault 또는 OBSIDIAN_VAULT 환경변수가 필요합니다.");
   }
 
-  const resolvedVault = resolve(vaultPath);
-  if (!(await pathExists(resolvedVault))) {
-    throw new Error(`볼트 경로가 존재하지 않습니다: ${resolvedVault}`);
+  const requestedVault = resolve(vaultPath);
+  if (!(await pathExists(requestedVault))) {
+    throw new Error(`볼트 경로가 존재하지 않습니다: ${requestedVault}`);
   }
+  const managedVault = await resolveVault({
+    env: { ...process.env, OBSIDIAN_VAULT: requestedVault },
+    cwd: args.cwd || process.cwd(),
+  });
+  const resolvedVault = managedVault.ok ? managedVault.vaultPath : requestedVault;
 
   const scanResult = await scanSessions();
   if (!scanResult.sessionsFound || scanResult.filteredCount === 0) {

@@ -6,6 +6,7 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -469,23 +470,22 @@ function buildRecommendations({
 }
 
 async function validateSetupStateForVault(vaultPath) {
-  const stateDir = join(vaultPath, ".mnemo-vault");
-  const statePath = join(stateDir, "setup-state.json");
+  const { statePath } = await findSetupStatePath(vaultPath);
   const issues = [];
   const existing = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
   if (!existing || issues.length > 0 || existing.schema !== "mnemo-vault/setup-state/v1") {
     throw new Error("valid setup-state.json is required before Obsidian Git apply");
   }
+  const expectedRealPath = existing.vaultRootRealPath || existing.vaultRealPath;
   const vaultRealPath = await realpath(vaultPath);
-  if (existing.vaultRealPath !== vaultRealPath) {
+  if (expectedRealPath !== vaultRealPath) {
     throw new Error("setup-state vaultRealPath does not match the target vault");
   }
-  return existing;
+  return { state: existing, statePath };
 }
 
 async function updateSetupState(vaultPath, obsidianGit) {
-  const statePath = join(vaultPath, ".mnemo-vault", "setup-state.json");
-  const existing = await validateSetupStateForVault(vaultPath);
+  const { state: existing, statePath } = await validateSetupStateForVault(vaultPath);
   await writeJsonAtomic(statePath, {
     ...existing,
     updatedAt: new Date().toISOString(),
@@ -506,14 +506,37 @@ async function updateSetupState(vaultPath, obsidianGit) {
 
 async function readSetupStateIfExists(vaultPath) {
   const issues = [];
+  const located = await findSetupStatePath(vaultPath, false);
+  if (!located.statePath) return null;
   const state = await readJsonObjectIfExists(
-    join(vaultPath, ".mnemo-vault", "setup-state.json"),
+    located.statePath,
     "setup-state.json",
     issues,
     false
   );
   if (!state || issues.length > 0) return null;
   return state;
+}
+
+async function findSetupStatePath(vaultPath, required = true) {
+  const direct = join(vaultPath, ".mnemo-vault", "setup-state.json");
+  if (await pathExists(direct)) return { statePath: direct };
+  const projectsDir = join(vaultPath, "Projects");
+  if (await pathExists(projectsDir)) {
+    const entries = await readdir(projectsDir, { withFileTypes: true });
+    const matches = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(projectsDir, entry.name, ".mnemo-vault", "setup-state.json");
+      if (await pathExists(candidate)) matches.push(candidate);
+    }
+    if (matches.length === 1) return { statePath: matches[0] };
+    if (matches.length > 1) {
+      throw new Error("multiple mnemo-vault projects found; run Obsidian Git setup against a specific vault or project after selecting one");
+    }
+  }
+  if (required) throw new Error("valid setup-state.json is required before Obsidian Git apply");
+  return { statePath: "" };
 }
 
 async function validateVaultWriteTarget(vaultPath, relativePath) {

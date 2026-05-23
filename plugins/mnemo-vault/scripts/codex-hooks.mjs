@@ -13,6 +13,7 @@ import {
   nowIso,
   pathExists,
   readJsonObjectIfExists,
+  resolveSetupStateForCandidate,
   setupStatePath,
   writeJsonAtomic,
 } from "./vault-core.mjs";
@@ -202,21 +203,38 @@ async function resolveVaultForInstall(issues) {
     return { ok: false, vaultPath, issues: [`vault path cannot be resolved: ${error.message}`] };
   }
 
-  const statePath = setupStatePath(vaultRealPath);
-  const state = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
+  const located = await resolveSetupStateForCandidate(vaultPath, vaultRealPath);
+  issues.push(...(located.issues || []));
+  const statePath = located.statePath || setupStatePath(vaultRealPath);
+  const state = located.state;
   if (!state) return { ok: false, vaultPath, vaultRealPath, issues: [] };
   if (state.schema !== SETUP_STATE_SCHEMA) {
     return { ok: false, vaultPath, vaultRealPath, issues: ["setup-state schema mismatch"] };
   }
-  const completesSetupState = await setupCanBeCompletedByCodexHooks(state, vaultRealPath);
+  const projectRealPath = located.projectRealPath || vaultRealPath;
+  const projectPath = located.projectPath || vaultPath;
+  const vaultRootRealPath = located.vaultRootRealPath || vaultRealPath;
+  const projectRelativePath = located.projectRelativePath || "";
+  const completesSetupState = await setupCanBeCompletedByCodexHooks(state, projectRealPath);
   if (state.status !== "complete" && !completesSetupState) {
     return { ok: false, vaultPath, vaultRealPath, issues: [`setup-state must be complete before installing Codex hooks, got ${state.status || "unknown"}`] };
   }
-  if (state.vaultRealPath !== vaultRealPath) {
+  if (state.vaultRealPath !== projectRealPath) {
     return { ok: false, vaultPath, vaultRealPath, issues: ["setup-state vaultRealPath does not match vault path"] };
   }
 
-  return { ok: true, vaultPath, vaultRealPath, setupStatePath: statePath, setupState: state, completesSetupState, issues: [] };
+  return {
+    ok: true,
+    vaultPath,
+    vaultRealPath: vaultRootRealPath,
+    projectPath,
+    projectRealPath,
+    projectRelativePath,
+    setupStatePath: statePath,
+    setupState: state,
+    completesSetupState,
+    issues: [],
+  };
 }
 
 function resolveRepoLocalGitRoot(repoRoot) {
@@ -258,6 +276,9 @@ function buildPointerValue(target, vault, currentPointer) {
     scope: args.mode,
     vaultPath: vault.vaultPath,
     vaultRealPath: vault.vaultRealPath,
+    projectPath: vault.projectPath || vault.vaultPath,
+    projectRealPath: vault.projectRealPath || vault.vaultRealPath,
+    projectRelativePath: vault.projectRelativePath || "",
     setupStatePath: vault.setupStatePath,
     approvedAt,
     hooksConfigPath: target.hooksConfigPath,
