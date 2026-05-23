@@ -245,7 +245,10 @@ export async function resolveVault(options = {}) {
     issues.push("codex config pointer exists but was not created by approved Codex setup");
   }
 
+  let deferredEnv = null;
   for (const candidate of candidates) {
+    if (deferredEnv && candidate.source !== "codexConfigAutoProject") continue;
+
     const candidatePath = resolve(expandHome(candidate.path, home));
     let candidateRealPath = "";
     try {
@@ -283,7 +286,7 @@ export async function resolveVault(options = {}) {
       continue;
     }
 
-    return {
+    const resolved = {
       ok: true,
       source: candidate.source,
       vaultPath: projectPath,
@@ -295,7 +298,14 @@ export async function resolveVault(options = {}) {
       setupState: state,
       issues,
     };
+    if (candidate.source === "env" && mismatchesInferredProject(state, projectRelativePath, inferredProjectRelativePaths)) {
+      deferredEnv = resolved;
+      continue;
+    }
+    return resolved;
   }
+
+  if (deferredEnv) return deferredEnv;
 
   return {
     ok: false,
@@ -308,6 +318,16 @@ export async function resolveVault(options = {}) {
       "Or approve creation of ~/.mnemo-vault/config.json during setup.",
     ],
   };
+}
+
+function mismatchesInferredProject(state, projectRelativePath, inferredProjectRelativePaths) {
+  const inferred = new Set(inferredProjectRelativePaths);
+  const stateRelativePath = state.projectRelativePath || projectRelativePath || "";
+  if (stateRelativePath && !inferred.has(stateRelativePath)) return true;
+  if (state.projectName) {
+    return !inferred.has(defaultProjectRelativePath(state.projectName));
+  }
+  return false;
 }
 
 export async function findCodexHooksPointer(startDir) {
