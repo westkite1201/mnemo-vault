@@ -77,7 +77,9 @@ test("hook preview merge preserves existing Stop hooks and avoids duplicates", a
 test("hook script returns noop json without vault and reminder json with valid setup", async () => {
   const fixture = await makeFixture();
   try {
-    let run = spawnSync("bash", [hookScript], { cwd: process.cwd(), encoding: "utf8", env: { ...process.env } });
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.OBSIDIAN_VAULT;
+    let run = spawnSync("bash", [hookScript], { cwd: process.cwd(), encoding: "utf8", env: cleanEnv });
     let output = JSON.parse(run.stdout);
     assert.equal(run.status, 0);
     assert.equal(output.continue, true);

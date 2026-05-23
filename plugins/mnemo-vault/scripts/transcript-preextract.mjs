@@ -21,6 +21,7 @@ import {
   catalogPath,
   nowIso,
   pathExists,
+  resolveVault,
   writeJsonAtomic,
 } from "./vault-core.mjs";
 import {
@@ -547,10 +548,7 @@ async function scanAndBuildCatalog() {
     args.cwd = resolve(args.cwd);
   }
 
-  const resolvedVault = resolve(vaultPath);
-  if (!(await pathExists(resolvedVault))) {
-    throw new Error(`볼트 경로가 존재하지 않습니다: ${resolvedVault}`);
-  }
+  const resolvedVault = await resolveManagedVaultPath(vaultPath);
 
   const source = args.source;
   const allEntries = [];
@@ -703,7 +701,7 @@ async function catalogStatus() {
     throw new Error("--vault 또는 OBSIDIAN_VAULT 환경변수가 필요합니다.");
   }
 
-  const resolvedVault = resolve(vaultPath);
+  const resolvedVault = await resolveManagedVaultPath(vaultPath);
   const catalog = await loadCatalog(resolvedVault);
 
   if (!catalog) {
@@ -737,6 +735,18 @@ async function catalogStatus() {
     emptySessions: sessions.filter((s) => s.isEmptySession).length,
     withErrors: sessions.filter((s) => s.errorSignalCount > 0).length,
   };
+}
+
+async function resolveManagedVaultPath(vaultPath) {
+  const requestedVault = resolve(vaultPath);
+  if (!(await pathExists(requestedVault))) {
+    throw new Error(`볼트 경로가 존재하지 않습니다: ${requestedVault}`);
+  }
+  const managedVault = await resolveVault({
+    env: { ...process.env, OBSIDIAN_VAULT: requestedVault },
+    cwd: args.cwd || process.cwd(),
+  });
+  return managedVault.ok ? managedVault.vaultPath : requestedVault;
 }
 
 // ---------------------------------------------------------------------------

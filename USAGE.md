@@ -2,6 +2,17 @@
 
 이 문서는 설치 후 실제 프로젝트에서 mnemo-vault를 쓰는 최소 흐름만 정리합니다.
 
+기본 구조는 **Obsidian vault 하나 안에 프로젝트별 폴더를 만드는 방식**입니다.
+
+```text
+Mnemo/
+  Projects/
+    apia-v1/
+      작업기록/
+      의사결정/
+      트러블슈팅/
+```
+
 ## 1. 한 번만 설치하기
 
 Claude Code에서 일반 사용자처럼 쓰려면 플러그인을 한 번 설치합니다.
@@ -35,8 +46,8 @@ claude --plugin-dir /path/to/mnemo-vault
 
 - Obsidian 데스크톱 앱과 Git 사용 가능 여부를 확인합니다.
 - 현재 프로젝트를 자동 분석해서 코드 프로젝트, 문서 저장소, 새 프로젝트 중 하나로 분류합니다.
-- 연결할 Obsidian vault 경로를 정하거나 새 vault를 만듭니다.
-- vault 안에 작업 기록용 기본 폴더를 만듭니다.
+- 연결할 Obsidian vault 루트 경로를 정하거나 새 vault를 만듭니다.
+- vault 안의 `Projects/<프로젝트명>/` 아래에 작업 기록용 기본 폴더를 만듭니다.
 - 이 프로젝트와 vault를 다시 찾을 수 있게 연결 정보를 저장합니다.
 - 이후 세션 저장, 과거 결정 검색, health check가 가능해집니다.
 
@@ -47,6 +58,12 @@ claude --plugin-dir /path/to/mnemo-vault
 작업기록/의사결정/
 작업기록/트러블슈팅/
 작업기록/회의록/
+```
+
+실제 위치는 기본적으로 다음과 같습니다.
+
+```text
+<Obsidian vault>/Projects/<프로젝트명>/작업기록/세션기록/
 ```
 
 ## 3. 평소에 쓰는 명령

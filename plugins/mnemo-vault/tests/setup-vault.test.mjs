@@ -49,6 +49,10 @@ function runSetup(home, args, env = {}) {
   return { result, output };
 }
 
+function projectPath(vaultPath, projectName = "Demo_Project") {
+  return join(vaultPath, "Projects", projectName);
+}
+
 test("dry-run returns planned managed artifacts", async () => {
   const fixture = await makeFixture();
   try {
@@ -68,6 +72,9 @@ test("dry-run returns planned managed artifacts", async () => {
     ]);
     assert.equal(result.status, 0);
     assert.equal(output.status, "planned");
+    assert.equal(output.vaultRootPath, vaultPath);
+    assert.equal(output.projectRelativePath, "Projects/Demo_Project");
+    assert.equal(output.vaultPath, projectPath(vaultPath));
     assert.ok(output.managedArtifacts.some((entry) => entry.relativePath === "작업기록/세션기록"));
   } finally {
     await fixture.cleanup();
@@ -96,7 +103,10 @@ test("apply with config pointer completes and validate passes", async () => {
     ]);
     assert.equal(applyRun.result.status, 0);
     assert.equal(applyRun.output.status, "complete");
+    assert.equal(applyRun.output.vaultRootPath, vaultPath);
+    assert.equal(applyRun.output.vaultPath, projectPath(vaultPath));
     assert.ok(applyRun.output.managedArtifacts.every((entry) => entry.applied === true));
+    assert.match(await readFile(join(projectPath(vaultPath), "README.md"), "utf8"), /Demo Project - Knowledge Vault/);
 
     const validateRun = runSetup(fixture.home, [
       "validate",
@@ -160,7 +170,7 @@ test("reconcile dry-run reports missing managed artifacts", async () => {
       "--create-config-pointer",
     ]);
 
-    await unlink(join(vaultPath, "scripts", "team-setup", "README.md"));
+    await unlink(join(projectPath(vaultPath), "scripts", "team-setup", "README.md"));
 
     const run = runSetup(fixture.home, [
       "reconcile",
@@ -198,8 +208,9 @@ test("resume recreates missing managed artifacts for in-progress setup", async (
       "--create-config-pointer",
     ]);
 
-    await unlink(join(vaultPath, "scripts", "team-setup", "README.md"));
-    const statePath = join(vaultPath, ".mnemo-vault", "setup-state.json");
+    const resumeProjectPath = projectPath(vaultPath, "Resume_Demo");
+    await unlink(join(resumeProjectPath, "scripts", "team-setup", "README.md"));
+    const statePath = join(resumeProjectPath, ".mnemo-vault", "setup-state.json");
     const state = JSON.parse(await readFile(statePath, "utf8"));
     state.status = "in_progress";
     await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
@@ -213,7 +224,7 @@ test("resume recreates missing managed artifacts for in-progress setup", async (
     ]);
     assert.equal(run.result.status, 0);
     assert.equal(run.output.status, "complete");
-    const restored = await readFile(join(vaultPath, "scripts", "team-setup", "README.md"), "utf8");
+    const restored = await readFile(join(resumeProjectPath, "scripts", "team-setup", "README.md"), "utf8");
     assert.match(restored, /Team Setup/);
   } finally {
     await fixture.cleanup();
@@ -278,8 +289,8 @@ test("apply blocks on existing unmanaged file before writing setup-state", async
   const fixture = await makeFixture();
   try {
     const vaultPath = join(fixture.root, "vault");
-    await mkdir(vaultPath, { recursive: true });
-    await writeFile(join(vaultPath, "README.md"), "# user readme\n", "utf8");
+    await mkdir(projectPath(vaultPath, "Conflict_Demo"), { recursive: true });
+    await writeFile(join(projectPath(vaultPath, "Conflict_Demo"), "README.md"), "# user readme\n", "utf8");
 
     const run = runSetup(fixture.home, [
       "apply",
@@ -346,9 +357,10 @@ test("attach creates setup-state for an existing vault without overwriting files
   const fixture = await makeFixture();
   try {
     const vaultPath = join(fixture.root, "vault");
-    await mkdir(join(vaultPath, "작업기록", "세션기록"), { recursive: true });
-    await mkdir(join(vaultPath, "Demo_Project", "API"), { recursive: true });
-    await mkdir(join(vaultPath, "Demo_Project", "Infra"), { recursive: true });
+    const demoProjectPath = projectPath(vaultPath);
+    await mkdir(join(demoProjectPath, "작업기록", "세션기록"), { recursive: true });
+    await mkdir(join(demoProjectPath, "Demo_Project", "API"), { recursive: true });
+    await mkdir(join(demoProjectPath, "Demo_Project", "Infra"), { recursive: true });
     await mkdir(join(vaultPath, ".obsidian", "plugins", "obsidian-git"), { recursive: true });
     await writeFile(join(vaultPath, ".obsidian", "plugins", "obsidian-git", "manifest.json"), '{"id":"obsidian-git"}\n', "utf8");
     await writeFile(join(vaultPath, ".obsidian", "plugins", "obsidian-git", "main.js"), 'console.log("fixture");\n', "utf8");
@@ -375,7 +387,7 @@ test("attach creates setup-state for an existing vault without overwriting files
     assert.equal(run.result.status, 0);
     assert.equal(run.output.action, "attach");
     assert.ok(run.output.missing.length > 0);
-    const state = JSON.parse(await readFile(join(vaultPath, ".mnemo-vault", "setup-state.json"), "utf8"));
+    const state = JSON.parse(await readFile(join(demoProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"));
     assert.equal(state.status, "in_progress");
     assert.equal(state.git.initialized, true);
     assert.equal(state.obsidianGit.installed, true);
@@ -391,9 +403,9 @@ test("attach blocks conflicting managed files such as README.md", async () => {
   const fixture = await makeFixture();
   try {
     const vaultPath = join(fixture.root, "vault");
-    await mkdir(join(vaultPath, "Demo_Project", "API"), { recursive: true });
-    await mkdir(join(vaultPath, "Demo_Project", "Infra"), { recursive: true });
-    await writeFile(join(vaultPath, "README.md"), "# existing readme\n", "utf8");
+    await mkdir(join(projectPath(vaultPath), "Demo_Project", "API"), { recursive: true });
+    await mkdir(join(projectPath(vaultPath), "Demo_Project", "Infra"), { recursive: true });
+    await writeFile(join(projectPath(vaultPath), "README.md"), "# existing readme\n", "utf8");
 
     const run = runSetup(fixture.home, [
       "attach",
@@ -413,7 +425,7 @@ test("attach blocks conflicting managed files such as README.md", async () => {
     assert.equal(run.result.status, 1);
     assert.equal(run.output.status, "failed");
     assert.match(run.output.issues.join("\n"), /existing unmanaged file would block setup: README\.md/);
-    assert.equal(await readFile(join(vaultPath, "README.md"), "utf8"), "# existing readme\n");
+    assert.equal(await readFile(join(projectPath(vaultPath), "README.md"), "utf8"), "# existing readme\n");
   } finally {
     await fixture.cleanup();
   }
@@ -424,11 +436,11 @@ test("attach rejects managed file symlink escape", async () => {
   try {
     const vaultPath = join(fixture.root, "vault");
     const outside = join(fixture.root, "outside");
-    await mkdir(join(vaultPath, "Demo_Project", "API"), { recursive: true });
-    await mkdir(join(vaultPath, "Demo_Project", "Infra"), { recursive: true });
+    await mkdir(join(projectPath(vaultPath), "Demo_Project", "API"), { recursive: true });
+    await mkdir(join(projectPath(vaultPath), "Demo_Project", "Infra"), { recursive: true });
     await mkdir(outside, { recursive: true });
     await writeFile(join(outside, "README.md"), "# Demo Project - Knowledge Vault\n", "utf8");
-    await symlink(join(outside, "README.md"), join(vaultPath, "README.md"));
+    await symlink(join(outside, "README.md"), join(projectPath(vaultPath), "README.md"));
 
     const run = runSetup(fixture.home, [
       "attach",
@@ -513,7 +525,7 @@ test("resume fails when vault realpath does not match setup-state", async () => 
       "--create-config-pointer",
     ]);
 
-    const statePath = join(vaultPath, ".mnemo-vault", "setup-state.json");
+    const statePath = join(projectPath(vaultPath, "Resume_Mismatch"), ".mnemo-vault", "setup-state.json");
     const state = JSON.parse(await readFile(statePath, "utf8"));
     state.vaultRealPath = join(fixture.root, "different");
     await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");

@@ -11,13 +11,16 @@ or prepare Obsidian Git integration.
 
 ## Non-Negotiable Contracts
 
-- Use the selected vault directory as `vaultRoot`.
+- Use the selected directory as the Obsidian vault root.
+- Store this project's managed memory under `Projects/<project>/` inside that
+  vault root unless the user explicitly provides another `--project-dir`.
 - Do not mutate a vault before a dry-run summary and explicit user approval.
 - Before any non-bootstrap vault artifact mutation, write
-  `vaultRoot/.mnemo-vault/setup-state.json` with `status: "in_progress"` and
-  planned `managedArtifacts`.
-- The only bootstrap exception before setup state exists is creating `vaultRoot`
-  and `vaultRoot/.mnemo-vault`.
+  `vaultRoot/Projects/<project>/.mnemo-vault/setup-state.json` with
+  `status: "in_progress"` and planned `managedArtifacts`.
+- The only bootstrap exception before setup state exists is creating the
+  Obsidian vault root, its `.obsidian` directory, the project directory, and
+  the project `.mnemo-vault` directory.
 - Mutating follow-up skills must resolve the vault through explicit
   `OBSIDIAN_VAULT` first, then approved Codex hook pointers
   (`<repo>/.codex/mnemo-vault.local.json` and
@@ -34,9 +37,9 @@ helpers:
 
 ```bash
 node scripts/obsidian-app-preflight.mjs check
-node scripts/setup-vault.mjs dry-run --preflight-json "<json-or-file>" --vault "<path>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs apply --preflight-json "<json-or-file>" --vault "<path>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs attach --preflight-json "<json-or-file>" --vault "<path>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+node scripts/setup-vault.mjs dry-run --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+node scripts/setup-vault.mjs apply --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+node scripts/setup-vault.mjs attach --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
 node scripts/setup-vault.mjs validate --vault "<path>"
 node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<repo>" --vault "<path>"
 node scripts/codex-hooks.mjs apply --mode repo-local --repo-root "<repo>" --vault "<path>"
@@ -127,7 +130,7 @@ Guidance by question type:
 3. Propose the vault structure.
    - Read [`./references/vault-architect.md`](references/vault-architect.md)
      before proposing the vault structure.
-   - Include a service layer under a project/service folder, the required
+   - Include a service layer under `Projects/<project>/`, the required
      `작업기록` layer, and `scripts/team-setup`.
    - Show rationale, vault path, and exact managed artifact list.
    - Regenerate if the user asks for changes.
@@ -170,15 +173,15 @@ Guidance by question type:
 8. Official Codex hooks choice.
    - Explain that Codex hooks are officially supported but still modify Codex
      project or user config files.
-   - Recommend `repo-local` because mnemo-vault is designed around a
-     project-specific vault.
+   - Recommend `repo-local` because each code repository should point to its
+     own project folder inside the shared Obsidian vault.
    - Offer `repo-local`, `user-global`, `skip for now`, or `direct input`.
    - For `repo-local`, run from the user's project directory or pass that
      directory with `--repo-root`; the helper normalizes it to the Git worktree
      root:
-     `node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<project-directory>" --vault "<vault-path>"`
+     `node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>"`
    - For `user-global`, run:
-     `node scripts/codex-hooks.mjs plan --mode user-global --vault "<vault-path>"`
+     `node scripts/codex-hooks.mjs plan --mode user-global --vault "<obsidian-vault-root>"`
    - Summarize that `config.toml` enables `[features].codex_hooks = true`,
      `hooks.json` stores the `SessionStart` and `Stop` command hooks,
      `.codex/mnemo-vault.local.json` stores the user's approved vault
@@ -194,7 +197,7 @@ Guidance by question type:
      project's `.codex/` settings in Codex, start a new Codex session from the
      project directory, then ask `Show me the vault health check.`
    - Apply only after explicit approval.
-   - After apply, run `setup-vault.mjs validate --vault "<vault-path>"` again
+   - After apply, run `setup-vault.mjs validate --vault "<obsidian-vault-root>"` again
      and report the `codexHooks` status.
 
 9. Optional History Restore (non-blocking).
@@ -211,7 +214,7 @@ Guidance by question type:
      4. 직접 입력
      ```
    - If user approves, run:
-     `node scripts/codex-history.mjs restore --vault "<vault-path>" --cwd "<current-working-dir>"`
+     `node scripts/codex-history.mjs restore --vault "<obsidian-vault-root>" --cwd "<current-working-dir>"`
    - Report the result (number restored, number skipped, git commit status).
    - If any error occurs, print a warning and continue to the success message.
    - This entire step is non-blocking: failures do not affect setup status.

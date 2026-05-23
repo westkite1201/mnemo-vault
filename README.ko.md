@@ -56,8 +56,8 @@
 
 **Mnemo-vault는 Claude Code / Codex를 무한한 기억력을 가진 에이전트로 탈바꿈시킵니다.**
 
-AI 코딩 에이전트들은 영리하지만 기억력이 짧습니다. Mnemo-vault는 Obsidian 볼트를 직접 통합해 이 간극을 메웁니다.
-**자동 분석 셋업 → 증거 기반(evidence-backed) 세션 기록 → ranked 회상**의 풀 라이프사이클을 제공하며,
+AI 코딩 에이전트들은 영리하지만 기억력이 짧습니다. Mnemo-vault는 하나의 Obsidian 볼트 안에 프로젝트별 메모리 폴더를 만들어 이 간극을 메웁니다.
+**자동 분석 셋업 → `Projects/<project>/` 생성 → 증거 기반(evidence-backed) 세션 기록 → ranked 회상**의 풀 라이프사이클을 제공하며,
 시크릿이 vault에 박히지 않도록 자동 redaction까지 갖췄습니다.
 
 > **이름의 유래**: *Mnemo*(그리스어 Μνήμη — 기억의 여신) + *Vault*(보관소).
@@ -135,7 +135,7 @@ $mnemo-vault-recall vault layout 결정
    - README + 디렉토리 + git history만 있으면 → `content` (학습/노트 레포)
    - 셋 다 없으면 → `new` (1개 fallback 질문)
 3. **Phase 2** — `vault-architect` 에이전트가 분석 결과 기반으로 폴더 트리 제안
-4. **사용자 1회 확인** → mkdir 실행
+4. **사용자 1회 확인** → 선택한 볼트 안에 `Projects/<project>/` 생성
 5. (선택) Obsidian Git 옵션 (`safe` / `manual` / `team-sync`) — 별도 승인
 6. (선택) `/mnemo-vault:restore-history`로 과거 Claude/Codex 세션 일괄 복원
 
@@ -157,7 +157,7 @@ $mnemo-vault-recall vault layout 결정
 
 | 단계 | 동작 | 핵심 명령 |
 | :--- | :--- | :--- |
-| **초기화** | 자동 분석으로 프로젝트 정체성 파악 → 맞춤 볼트 트리 | `setup` (auto-analysis + vault-architect) |
+| **초기화** | 자동 분석으로 프로젝트 정체성 파악 → 한 볼트 안 프로젝트 폴더 생성 | `setup` (auto-analysis + vault-architect) |
 | **작업** | 코딩 중 과거 의사결정/실패/리스크를 ranked 로컬 검색으로 회상 | `recall` (3-stage hybrid) |
 | **기록** | 세션 종료 시 git diff + 의사결정 + 실패 + 리스크 자동 캡처 | `session-save` (evidence-backed + auto-redaction) |
 | **검증** | 회상 품질, 메모리 시스템 건강도 정량 측정 | `eval`, `health` |
@@ -172,7 +172,7 @@ $mnemo-vault-recall vault layout 결정
 
 | 명령어 | 역할 | 설명 |
 | :--- | :--- | :--- |
-| `/mnemo-vault:setup` | **초기화** | 자동 분석 + vault-architect로 맞춤 볼트 생성 |
+| `/mnemo-vault:setup` | **초기화** | 자동 분석 + vault-architect로 `Projects/<project>/` 생성 |
 | `/mnemo-vault:session-save` | **기록** | git diff + 의사결정 + 실패 + 리스크 + auto-redaction까지 캡처 |
 | `/mnemo-vault:recall <검색어>` | **회상** | 3-stage 하이브리드 (grep + catalog + local ranking) |
 | `/mnemo-vault:eval` | **평가 (v0.3)** | 30개 gold queries로 precision/recall/MRR 측정 |
@@ -244,7 +244,7 @@ node qa/recall-eval/eval.mjs --vault "$OBSIDIAN_VAULT" --mode ranked
 - **Node.js 18 이상** (외부 패키지 0 — Node 내장 모듈만 사용)
 - **Git** (Codex repo-local hooks + 선택적 vault sync)
 - **Obsidian Desktop App** (preflight에서 감지/설치 안내)
-- 프로젝트별 **Obsidian Vault 경로** (`OBSIDIAN_VAULT` 환경변수 또는 setup이 생성)
+- 공용 **Obsidian Vault 루트 경로**와 그 안의 `Projects/<project>/` 메모리 폴더
 
 ---
 
@@ -310,7 +310,7 @@ Codex 전용:
 | **v0.2** | 자동 분석 셋업 + evidence-backed session-save | ✅ |
 | **v0.3** | ranked recall + eval 하네스 + health 진단 | ✅ |
 | **v0.4** | hygiene + redaction + PRIVACY 가이드 + **mnemo-vault 리브랜드** | ✅ (현재) |
-| v0.5+ | 임베딩 옵션, 시계열 추이, multi-project vault | 검토 중 |
+| v0.5+ | 임베딩 옵션, 시계열 추이, 프로젝트 간 검색 UX 강화 | 검토 중 |
 
 상세는 [`MOD-NOTES.md`](MOD-NOTES.md) 참고.
 
