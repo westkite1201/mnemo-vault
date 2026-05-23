@@ -66,6 +66,11 @@ claude --plugin-dir /path/to/mnemo-vault
 <Obsidian vault>/Projects/<프로젝트명>/작업기록/세션기록/
 ```
 
+setup이 승인된 전역 포인터(`~/.mnemo-vault/config.json`)를 만든 뒤에는 새
+Conductor workspace에서 같은 프로젝트를 다시 열어도 보통 setup을 반복할
+필요가 없습니다. mnemo-vault가 현재 Git remote/repo 이름을 보고
+`<Obsidian vault>/Projects/<repo-name>/`를 자동으로 찾습니다.
+
 ## 3. 평소에 쓰는 명령
 
 세션 중 과거 결정을 찾을 때:

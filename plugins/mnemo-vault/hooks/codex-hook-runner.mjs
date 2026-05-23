@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { access, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, parse, relative, resolve, sep } from "node:path";
@@ -66,7 +67,7 @@ async function resolveHookVault(hookInput) {
 
   const approvedConfigPath = codexConfigPath(home);
   if (await pathExists(approvedConfigPath)) {
-    candidates.push({ source: "codexConfigPointer", pointerPath: approvedConfigPath, legacy: true });
+    candidates.push({ source: "codexConfigPointer", pointerPath: approvedConfigPath, legacy: true, cwd });
   }
 
   for (const candidate of candidates) {
@@ -113,6 +114,8 @@ async function resolvePointerCandidate(candidate, home) {
     vaultPath: resolve(expandHome(pointer.vaultPath, home)),
     setupStatePath: pointer.setupStatePath || "",
     projectRelativePath: pointer.projectRelativePath || "",
+    autoProject: candidate.legacy === true,
+    cwd: candidate.cwd || process.cwd(),
   };
 }
 
@@ -149,6 +152,22 @@ async function validateVaultCandidate(candidate, home) {
 }
 
 async function locateSetupState(candidatePath, candidateRealPath, candidate) {
+  if (candidate.autoProject) {
+    for (const projectRelativePath of inferProjectRelativePaths(candidate.cwd || process.cwd())) {
+      const projectPath = join(candidatePath, ...projectRelativePath.split(/[\\/]+/).filter(Boolean));
+      const statePath = join(projectPath, ".mnemo-vault", "setup-state.json");
+      if (!(await pathExists(statePath))) continue;
+      return {
+        ok: true,
+        statePath,
+        projectPath,
+        projectRealPath: await realpath(projectPath),
+        vaultRootRealPath: candidateRealPath,
+        projectRelativePath,
+      };
+    }
+  }
+
   if (candidate.setupStatePath) {
     const statePath = resolve(candidate.setupStatePath);
     if (!(await pathExists(statePath))) return { ok: false };
@@ -211,6 +230,50 @@ async function locateSetupState(candidatePath, candidateRealPath, candidate) {
     vaultRootRealPath: candidateRealPath,
     projectRelativePath: matches[0].projectRelativePath,
   };
+}
+
+function inferProjectRelativePaths(cwd) {
+  const names = uniqueValues([
+    remoteRepoName(cwd),
+    gitRootName(cwd),
+    parse(resolve(cwd)).name,
+  ].filter(Boolean));
+  return names.map((name) => `Projects/${safePathSegment(name, "Project")}`);
+}
+
+function remoteRepoName(cwd) {
+  const remote = runGit(cwd, ["remote", "get-url", "origin"]);
+  if (!remote) return "";
+  const trimmed = remote.trim().replace(/\/+$/, "");
+  const withoutGit = trimmed.endsWith(".git") ? trimmed.slice(0, -4) : trimmed;
+  const match = withoutGit.match(/[:/]([^/:/]+)$/);
+  return match ? match[1] : "";
+}
+
+function gitRootName(cwd) {
+  const root = runGit(cwd, ["rev-parse", "--show-toplevel"]);
+  return root ? parse(root.trim()).name : "";
+}
+
+function runGit(cwd, args) {
+  const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : "";
+}
+
+function uniqueValues(values) {
+  return [...new Set(values.filter(Boolean))];
+}
+
+function safePathSegment(value, fallback) {
+  const normalized = String(value || "")
+    .normalize("NFKC")
+    .trim()
+    .replace(/[\\/]+/g, "_")
+    .replace(/[\0<>:"|?*]+/g, "")
+    .replace(/\s+/g, "_")
+    .replace(/^\.+$/, "")
+    .replace(/^_+|_+$/g, "");
+  return normalized || fallback;
 }
 
 async function findProjectPointer(startDir) {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { access, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep, win32 } from "node:path";
@@ -170,8 +171,17 @@ export async function resolveVault(options = {}) {
   const candidates = [];
   const issues = [];
   const cwd = resolve(expandHome(options.cwd || env.PWD || process.cwd(), home));
+  const inferredProjectRelativePaths = inferProjectRelativePaths(cwd);
 
   if (env.OBSIDIAN_VAULT) {
+    for (const projectRelativePath of inferredProjectRelativePaths) {
+      candidates.push({
+        source: "envAutoProject",
+        path: env.OBSIDIAN_VAULT,
+        projectRelativePath,
+        optional: true,
+      });
+    }
     candidates.push({ source: "env", path: env.OBSIDIAN_VAULT });
   }
 
@@ -212,6 +222,17 @@ export async function resolveVault(options = {}) {
     config.approvedAt &&
     config.vaultPath
   ) {
+    const defaultVaultPath = config.defaultVaultPath || config.vaultPath;
+    for (const projectRelativePath of inferredProjectRelativePaths) {
+      candidates.push({
+        source: "codexConfigAutoProject",
+        path: defaultVaultPath,
+        configPath,
+        pointer: config,
+        projectRelativePath,
+        optional: true,
+      });
+    }
     candidates.push({
       source: "codexConfigPointer",
       path: config.vaultPath,
@@ -245,6 +266,7 @@ export async function resolveVault(options = {}) {
       issues: stateIssues,
     } = await resolveSetupStateForCandidate(candidatePath, candidateRealPath, candidate);
     if (stateIssues.length > 0 || !state) {
+      if (candidate.optional) continue;
       issues.push(...stateIssues);
       continue;
     }
@@ -299,6 +321,34 @@ export async function findCodexHooksPointer(startDir) {
     if (current === root) return "";
     current = dirname(current);
   }
+}
+
+export function inferProjectRelativePaths(cwd = process.cwd()) {
+  const names = uniqueValues([
+    remoteRepoName(cwd),
+    gitRootName(cwd),
+    parse(resolve(cwd)).name,
+  ].filter(Boolean));
+  return uniqueValues(names.map((name) => defaultProjectRelativePath(name)));
+}
+
+function remoteRepoName(cwd) {
+  const remote = runGit(cwd, ["remote", "get-url", "origin"]);
+  if (!remote) return "";
+  const trimmed = remote.trim().replace(/\/+$/, "");
+  const withoutGit = trimmed.endsWith(".git") ? trimmed.slice(0, -4) : trimmed;
+  const match = withoutGit.match(/[:/]([^/:/]+)$/);
+  return match ? match[1] : "";
+}
+
+function gitRootName(cwd) {
+  const root = runGit(cwd, ["rev-parse", "--show-toplevel"]);
+  return root ? parse(root.trim()).name : "";
+}
+
+function runGit(cwd, args) {
+  const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : "";
 }
 
 async function readCodexHooksPointer(pointerPath, label, issues) {

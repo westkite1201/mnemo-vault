@@ -26,6 +26,9 @@ or prepare Obsidian Git integration.
   (`<repo>/.codex/mnemo-vault.local.json` and
   `~/.codex/mnemo-vault.local.json`), then the approved Codex config pointer
   at `~/.mnemo-vault/config.json`.
+- When only the approved global config pointer exists, follow-up skills should
+  infer the current project from the Git remote/repo name and use
+  `Projects/<repo-name>/` automatically.
 - If neither resolver works, report `action_required_env` and stop mutation.
 - Do not depend on repository root scripts, root `bin/`, or legacy Claude-only
   environment variables.

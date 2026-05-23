@@ -173,4 +173,7 @@ Separate approval is required before:
 Follow-up skills resolve the vault through explicit `OBSIDIAN_VAULT` first,
 then approved Codex hook pointers (`<repo>/.codex/mnemo-vault.local.json`
 and `~/.codex/mnemo-vault.local.json`), then the optional approved pointer
-at `~/.mnemo-vault/config.json`.
+at `~/.mnemo-vault/config.json`. When only the approved global pointer exists,
+mnemo-vault infers the current project from the Git remote/repo name and looks
+for `Projects/<repo-name>/`, which keeps new Conductor workspaces from needing a
+full setup repeat.

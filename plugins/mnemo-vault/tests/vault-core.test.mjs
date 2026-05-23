@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import {
   CODEX_CONFIG_CREATED_BY,
   CODEX_CONFIG_SCHEMA,
@@ -89,7 +90,7 @@ test("resolveVault uses approved config pointer and rejects realpath mismatch", 
       approvedAt: new Date().toISOString(),
     });
 
-    const resolved = await resolveVault({ env: {}, home: fixture.home });
+    const resolved = await resolveVault({ env: {}, home: fixture.home, cwd: fixture.root });
     assert.equal(resolved.ok, true);
     assert.equal(resolved.source, "codexConfigPointer");
 
@@ -99,7 +100,7 @@ test("resolveVault uses approved config pointer and rejects realpath mismatch", 
       vaultPath: vaultRoot,
       vaultRealPath: join(fixture.root, "different"),
     });
-    const mismatch = await resolveVault({ env: {}, home: fixture.home });
+    const mismatch = await resolveVault({ env: {}, home: fixture.home, cwd: fixture.root });
     assert.equal(mismatch.ok, false);
     assert.match(mismatch.issues.join("\n"), /vaultRealPath/);
   } finally {
@@ -149,6 +150,54 @@ test("resolveVault prefers explicit env over project-local Codex pointer", async
     assert.equal(resolved.ok, true);
     assert.equal(resolved.source, "env");
     assert.equal(resolved.vaultRealPath, envVaultRealPath);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("resolveVault auto-attaches current git repo from global default vault", async () => {
+  const fixture = await makeFixture();
+  try {
+    const sharedVault = join(fixture.root, "SecondBrain");
+    const projectPath = join(sharedVault, "Projects", "mnemo-vault");
+    const repoRoot = join(fixture.root, "conductor", "workspaces", "mnemo-vault", "apia-v1");
+    await mkdir(join(projectPath, ".mnemo-vault"), { recursive: true });
+    await mkdir(repoRoot, { recursive: true });
+    spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/mnemo-vault.git"], { encoding: "utf8" });
+
+    const sharedVaultRealPath = await realpath(sharedVault);
+    const projectRealPath = await realpath(projectPath);
+    await writeJsonAtomic(join(projectPath, ".mnemo-vault", "setup-state.json"), {
+      schema: SETUP_STATE_SCHEMA,
+      status: "complete",
+      projectName: "mnemo-vault",
+      vaultPath: projectPath,
+      vaultRealPath: projectRealPath,
+      vaultRootPath: sharedVault,
+      vaultRootRealPath: sharedVaultRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+    });
+    await writeJsonAtomic(codexConfigPath(fixture.home), {
+      schema: CODEX_CONFIG_SCHEMA,
+      createdBy: CODEX_CONFIG_CREATED_BY,
+      defaultVaultPath: sharedVault,
+      defaultVaultRealPath: sharedVaultRealPath,
+      vaultPath: sharedVault,
+      vaultRealPath: sharedVaultRealPath,
+      projectPath,
+      projectRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+      setupStatePath: join(projectPath, ".mnemo-vault", "setup-state.json"),
+      approvedAt: new Date().toISOString(),
+    });
+
+    const resolved = await resolveVault({ env: {}, home: fixture.home, cwd: repoRoot });
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.source, "codexConfigAutoProject");
+    assert.equal(resolved.vaultRootRealPath, sharedVaultRealPath);
+    assert.equal(resolved.vaultRealPath, projectRealPath);
+    assert.equal(resolved.projectRelativePath, "Projects/mnemo-vault");
   } finally {
     await fixture.cleanup();
   }
