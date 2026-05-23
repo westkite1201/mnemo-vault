@@ -70,8 +70,6 @@ setup이 승인된 전역 포인터(`~/.mnemo-vault/config.json`)를 만든 뒤�
 Conductor workspace에서 같은 프로젝트를 다시 열어도 보통 setup을 반복할
 필요가 없습니다. mnemo-vault가 현재 Git remote/repo 이름을 보고
 `<Obsidian vault>/Projects/<repo-name>/`를 자동으로 찾습니다.
-다른 용도의 `OBSIDIAN_VAULT`가 이미 설정되어 있어도 그 env가 현재
-프로젝트와 맞지 않으면 전역 포인터의 프로젝트 폴더를 먼저 사용합니다.
 
 ## 3. 평소에 쓰는 명령
 

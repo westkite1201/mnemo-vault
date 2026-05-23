@@ -57,13 +57,6 @@ async function resolveHookVault(hookInput) {
   }
 
   if (process.env.OBSIDIAN_VAULT) {
-    candidates.push({
-      source: "envAutoProject",
-      path: process.env.OBSIDIAN_VAULT,
-      autoProject: true,
-      autoProjectOnly: true,
-      cwd,
-    });
     candidates.push({ source: "env", path: process.env.OBSIDIAN_VAULT });
   }
 
@@ -77,34 +70,15 @@ async function resolveHookVault(hookInput) {
     candidates.push({ source: "codexConfigPointer", pointerPath: approvedConfigPath, legacy: true, cwd });
   }
 
-  const inferredProjectRelativePaths = inferProjectRelativePaths(cwd);
-  let deferredEnv = null;
   for (const candidate of candidates) {
     const resolved = candidate.pointerPath
       ? await resolvePointerCandidate(candidate, home)
-      : {
-          ok: true,
-          source: candidate.source,
-          vaultPath: candidate.path,
-          autoProject: candidate.autoProject === true,
-          autoProjectOnly: candidate.autoProjectOnly === true,
-          cwd: candidate.cwd || cwd,
-        };
+      : { ok: true, source: candidate.source, vaultPath: candidate.path };
     if (!resolved.ok) continue;
 
     const validated = await validateVaultCandidate(resolved, home);
-    if (!validated.ok) continue;
-    if (
-      candidate.source === "env" &&
-      mismatchesInferredProject(validated.setupState, validated.projectRelativePath, inferredProjectRelativePaths)
-    ) {
-      deferredEnv = validated;
-      continue;
-    }
-    return validated;
+    if (validated.ok) return validated;
   }
-
-  if (deferredEnv) return deferredEnv;
 
   return { ok: false };
 }
@@ -192,7 +166,6 @@ async function locateSetupState(candidatePath, candidateRealPath, candidate) {
         projectRelativePath,
       };
     }
-    if (candidate.autoProjectOnly) return { ok: false };
   }
 
   if (candidate.setupStatePath) {
@@ -266,16 +239,6 @@ function inferProjectRelativePaths(cwd) {
     parse(resolve(cwd)).name,
   ].filter(Boolean));
   return names.map((name) => `Projects/${safePathSegment(name, "Project")}`);
-}
-
-function mismatchesInferredProject(state, projectRelativePath, inferredProjectRelativePaths) {
-  const inferred = new Set(inferredProjectRelativePaths);
-  const stateRelativePath = state.projectRelativePath || projectRelativePath || "";
-  if (stateRelativePath && !inferred.has(stateRelativePath)) return true;
-  if (state.projectName) {
-    return !inferred.has(`Projects/${safePathSegment(state.projectName, "Project")}`);
-  }
-  return false;
 }
 
 function remoteRepoName(cwd) {
