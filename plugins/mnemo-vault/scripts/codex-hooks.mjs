@@ -65,6 +65,7 @@ function parseArgs(argv) {
     mode: "repo-local",
     repoRoot: process.cwd(),
     vaultPath: "",
+    autoProjects: false,
     home: process.env.HOME || homedir(),
   };
 
@@ -74,12 +75,16 @@ function parseArgs(argv) {
     else if (arg === "--scope") parsed.mode = legacyScopeToMode(argv[++index] || "");
     else if (arg === "--repo-root") parsed.repoRoot = argv[++index] || parsed.repoRoot;
     else if (arg === "--vault") parsed.vaultPath = argv[++index] || "";
+    else if (arg === "--auto-projects") parsed.autoProjects = true;
     else if (arg === "--home") parsed.home = argv[++index] || parsed.home;
     else throw new Error(`unknown argument: ${arg}`);
   }
 
   if (!["repo-local", "user-global"].includes(parsed.mode)) {
     throw new Error(`unknown Codex hooks mode: ${parsed.mode}`);
+  }
+  if (parsed.autoProjects && parsed.mode !== "user-global") {
+    throw new Error("--auto-projects is only supported with --mode user-global");
   }
   return parsed;
 }
@@ -281,6 +286,13 @@ function buildPointerValue(target, vault, currentPointer) {
     projectRelativePath: vault.projectRelativePath || "",
     setupStatePath: vault.setupStatePath,
     approvedAt,
+    ...(args.autoProjects
+      ? {
+          autoProjects: true,
+          defaultVaultPath: vault.vaultRootPath || vault.vaultPath,
+          defaultVaultRealPath: vault.vaultRealPath,
+        }
+      : {}),
     hooksConfigPath: target.hooksConfigPath,
     configTomlPath: target.configTomlPath,
     runnerPath: target.runnerPath,
@@ -406,12 +418,12 @@ function mergeFeatureFlag(currentText) {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    const section = line.match(/^\s*\[([A-Za-z0-9_.-]+)\]\s*(?:#.*)?$/);
+    const section = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);
     if (/^\s*\[/.test(line) && !section) {
       issues.push(`config.toml has an unsupported or invalid section header on line ${index + 1}`);
       continue;
     }
-    if (section?.[1] === "features") {
+    if (section?.[1].trim() === "features") {
       if (featuresStart !== -1) issues.push("config.toml contains duplicate [features] sections");
       featuresStart = index;
       featuresEnd = lines.length;

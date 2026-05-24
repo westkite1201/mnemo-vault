@@ -258,6 +258,113 @@ test("Node hook runner auto-resolves project from global default vault", async (
   }
 });
 
+test("user-global auto-project hooks resolve current repo under Projects", async () => {
+  const fixture = await makeFixture();
+  try {
+    const home = join(fixture.root, "home");
+    const repoRoot = join(fixture.root, "conductor", "workspaces", "mnemo-vault", "apia-v1");
+    const sharedVault = join(fixture.root, "Vault");
+    const projectPath = join(sharedVault, "Projects", "mnemo-vault");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(sharedVault, { recursive: true });
+    await mkdir(projectPath, { recursive: true });
+    await mkdir(home, { recursive: true });
+    const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/mnemo-vault.git"], { encoding: "utf8" });
+
+    const sharedVaultRealPath = await realpath(sharedVault);
+    const projectRealPath = await realpath(projectPath);
+    await seedSetupState(sharedVault, {
+      projectName: "monaco-writer",
+      vaultPath: sharedVault,
+      vaultRealPath: sharedVaultRealPath,
+    });
+    await seedSetupState(projectPath, {
+      projectName: "mnemo-vault",
+      vaultPath: projectPath,
+      vaultRealPath: projectRealPath,
+      vaultRootPath: sharedVault,
+      vaultRootRealPath: sharedVaultRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+    });
+
+    const run = runHooks(
+      ["apply", "--mode", "user-global", "--repo-root", repoRoot, "--vault", sharedVault, "--auto-projects"],
+      { HOME: home, OBSIDIAN_VAULT: "" }
+    );
+    assert.equal(run.result.status, 0, run.result.stderr || run.result.stdout);
+    assert.equal(run.output.status, "applied");
+    const pointer = JSON.parse(await readFile(join(home, ".codex", "mnemo-vault.local.json"), "utf8"));
+    assert.equal(pointer.scope, "user-global");
+    assert.equal(pointer.autoProjects, true);
+    assert.equal(pointer.defaultVaultPath, sharedVault);
+
+    const runnerPath = join(home, ".codex", "hooks", "mnemo-vault", "codex-hook-runner.mjs");
+    const hookRun = spawnSync(process.execPath, [runnerPath, "session-start"], {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, OBSIDIAN_VAULT: "" },
+    });
+    assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
+    const output = JSON.parse(hookRun.stdout);
+    assert.equal(output.continue, true);
+    assert.match(output.hookSpecificOutput.additionalContext, /project="mnemo-vault"/);
+    assert.match(output.hookSpecificOutput.additionalContext, /Vault\/Projects\/mnemo-vault/);
+    assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /monaco-writer/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("Node hook runner prefers OBSIDIAN_VAULT Projects repo over direct root setup", async () => {
+  const fixture = await makeFixture();
+  try {
+    const home = join(fixture.root, "home");
+    const repoRoot = join(fixture.root, "conductor", "workspaces", "mnemo-vault", "apia-v1");
+    const sharedVault = join(fixture.root, "Vault");
+    const projectPath = join(sharedVault, "Projects", "mnemo-vault");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(sharedVault, { recursive: true });
+    await mkdir(projectPath, { recursive: true });
+    await mkdir(home, { recursive: true });
+    const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/mnemo-vault.git"], { encoding: "utf8" });
+
+    const sharedVaultRealPath = await realpath(sharedVault);
+    const projectRealPath = await realpath(projectPath);
+    await seedSetupState(sharedVault, {
+      projectName: "monaco-writer",
+      vaultPath: sharedVault,
+      vaultRealPath: sharedVaultRealPath,
+    });
+    await seedSetupState(projectPath, {
+      projectName: "mnemo-vault",
+      vaultPath: projectPath,
+      vaultRealPath: projectRealPath,
+      vaultRootPath: sharedVault,
+      vaultRootRealPath: sharedVaultRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+    });
+
+    const hookRun = spawnSync(process.execPath, [runnerSourcePath, "session-start"], {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, OBSIDIAN_VAULT: sharedVault },
+    });
+    assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
+    const output = JSON.parse(hookRun.stdout);
+    assert.equal(output.continue, true);
+    assert.match(output.hookSpecificOutput.additionalContext, /project="mnemo-vault"/);
+    assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /monaco-writer/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("invalid hooks.json and invalid config.toml fail without overwriting existing files", async () => {
   const fixture = await makeFixture();
   try {
@@ -364,6 +471,33 @@ test("official Codex hooks reject non-git repo roots and duplicate codex_hooks c
       await readFile(join(repoRoot, ".codex", "config.toml"), "utf8"),
       "[features]\ncodex_hooks = true\ncodex_hooks = false\n"
     );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("Codex hooks preserve quoted config.toml sections when enabling hooks", async () => {
+  const fixture = await makeFixture();
+  try {
+    const repoRoot = join(fixture.root, "repo");
+    const vaultPath = join(fixture.root, "vault");
+    await mkdir(join(repoRoot, ".codex"), { recursive: true });
+    const gitInit = spawnSync("git", ["-C", repoRoot, "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    await mkdir(vaultPath, { recursive: true });
+    await seedSetupState(vaultPath);
+    await writeFile(
+      join(repoRoot, ".codex", "config.toml"),
+      '[projects."/Users/seoyeonkim/conductor/repos/mnemo-vault"]\ntrust_level = "trusted"\n\n[plugins."mnemo-vault@mv-codex"]\nenabled = true\n',
+      "utf8"
+    );
+
+    const run = runHooks(["apply", "--mode", "repo-local", "--repo-root", repoRoot, "--vault", vaultPath]);
+    assert.equal(run.result.status, 0, run.result.stderr || run.result.stdout);
+    const config = await readFile(join(repoRoot, ".codex", "config.toml"), "utf8");
+    assert.match(config, /\[projects\."\/Users\/seoyeonkim\/conductor\/repos\/mnemo-vault"\]/);
+    assert.match(config, /\[plugins\."mnemo-vault@mv-codex"\]/);
+    assert.match(config, /\[features\]\ncodex_hooks = true/);
   } finally {
     await fixture.cleanup();
   }

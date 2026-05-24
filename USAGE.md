@@ -71,6 +71,18 @@ Conductor workspace에서 같은 프로젝트를 다시 열어도 보통 setup�
 필요가 없습니다. mnemo-vault가 현재 Git remote/repo 이름을 보고
 `<Obsidian vault>/Projects/<repo-name>/`를 자동으로 찾습니다.
 
+Conductor workspace가 많다면 컴퓨터마다 한 번만 user-global
+auto-project 훅을 설치할 수 있습니다.
+
+```bash
+node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vault "<Obsidian vault>" --auto-projects
+```
+
+이 모드에서는 각 workspace의 Git repo 이름을 기준으로
+`<Obsidian vault>/Projects/<repo-name>/`만 자동 주입합니다. vault 루트의
+기존 setup-state가 다른 프로젝트라면 그 내용을 엉뚱한 repo에 주입하지
+않습니다.
+
 ## 3. 평소에 쓰는 명령
 
 세션 중 과거 결정을 찾을 때:
