@@ -104,25 +104,38 @@ install official Codex hooks after vault validation.
 Recommended project-local plan:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs plan --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault
+node plugins/mnemo-vault/scripts/codex-hooks.mjs plan --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault/Projects/project-name
 ```
 
 Apply after explicit approval:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault
+node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault/Projects/project-name
 ```
 
 The setup skill treats the selected path as the Obsidian vault root and stores
 project memory under `Projects/<project>/`. Users do not need to set
 `OBSIDIAN_VAULT` before installing repo-local hooks.
 
+For Conductor users with many workspaces, install user-global auto-project
+hooks once per computer after project folders exist under the shared vault:
+
+```bash
+node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vault /path/to/obsidian-vault --auto-projects
+```
+
+With `--auto-projects`, the global hook runner infers the current Git
+remote/repo name and loads `/path/to/obsidian-vault/Projects/<repo-name>/`.
+It does not inject the vault root's direct setup-state into unrelated repos.
+
 Install modes:
 
 - `repo-local` (recommended): installs under `<repo>/.codex/` and stores the
   approved vault pointer in `<repo>/.codex/mnemo-vault.local.json`.
 - `user-global`: installs under `~/.codex/` for advanced users who explicitly
-  want the hook dispatcher available outside one project.
+  want the hook dispatcher available outside one project. Add
+  `--auto-projects` to make one computer-level hook installation resolve each
+  Conductor workspace to `Projects/<repo-name>`.
 
 `repo-local` accepts any directory inside the Git worktree and normalizes it to
 the Git root before writing `<repo>/.codex/`. It also creates or updates

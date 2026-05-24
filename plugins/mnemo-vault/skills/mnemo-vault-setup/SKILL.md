@@ -176,15 +176,20 @@ Guidance by question type:
 8. Official Codex hooks choice.
    - Explain that Codex hooks are officially supported but still modify Codex
      project or user config files.
-   - Recommend `repo-local` because each code repository should point to its
+  - Recommend `repo-local` because each code repository should point to its
      own project folder inside the shared Obsidian vault.
    - Offer `repo-local`, `user-global`, `skip for now`, or `direct input`.
    - For `repo-local`, run from the user's project directory or pass that
      directory with `--repo-root`; the helper normalizes it to the Git worktree
      root:
-     `node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>"`
-   - For `user-global`, run:
-     `node scripts/codex-hooks.mjs plan --mode user-global --vault "<obsidian-vault-root>"`
+     `node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"`
+   - For `user-global`, recommend auto-project mode when the user has many
+     Conductor workspaces:
+     `node scripts/codex-hooks.mjs plan --mode user-global --vault "<obsidian-vault-root>" --auto-projects"`
+   - Explain that `user-global --auto-projects` installs one computer-level
+     hook dispatcher under `~/.codex/` and resolves each Git repo to
+     `Projects/<repo-name>` instead of injecting an unrelated vault-root
+     setup-state.
    - Summarize that `config.toml` enables `[features].codex_hooks = true`,
      `hooks.json` stores the `SessionStart` and `Stop` command hooks,
      `.codex/mnemo-vault.local.json` stores the user's approved vault
