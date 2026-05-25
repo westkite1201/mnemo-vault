@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { access, readFile, realpath } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, parse, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 const SETUP_STATE_SCHEMA = "mnemo-vault/setup-state/v1";
 const CODEX_CONFIG_SCHEMA = "mnemo-vault/codex-config/v1";
@@ -135,6 +135,7 @@ async function resolvePointerCandidate(candidate, home) {
     projectRelativePath: pointer.projectRelativePath || "",
     autoProject: candidate.legacy === true || pointer.autoProjects === true,
     autoProjectOnly: pointer.autoProjects === true,
+    autoCreateProject: pointer.autoProjects === true,
     cwd: candidate.cwd || process.cwd(),
   };
 }
@@ -173,7 +174,8 @@ async function validateVaultCandidate(candidate, home) {
 
 async function locateSetupState(candidatePath, candidateRealPath, candidate) {
   if (candidate.autoProject) {
-    for (const projectRelativePath of inferProjectRelativePaths(candidate.cwd || process.cwd())) {
+    const inferredProjectRelativePaths = inferProjectRelativePaths(candidate.cwd || process.cwd());
+    for (const projectRelativePath of inferredProjectRelativePaths) {
       const projectPath = join(candidatePath, ...projectRelativePath.split(/[\\/]+/).filter(Boolean));
       const statePath = join(projectPath, ".mnemo-vault", "setup-state.json");
       if (!(await pathExists(statePath))) continue;
@@ -185,6 +187,9 @@ async function locateSetupState(candidatePath, candidateRealPath, candidate) {
         vaultRootRealPath: candidateRealPath,
         projectRelativePath,
       };
+    }
+    if (candidate.autoProjectOnly && candidate.autoCreateProject && inferredProjectRelativePaths.length > 0) {
+      return await bootstrapAutoProject(candidatePath, candidateRealPath, candidate, inferredProjectRelativePaths[0]);
     }
     if (candidate.autoProjectOnly) return { ok: false };
   }
@@ -251,6 +256,143 @@ async function locateSetupState(candidatePath, candidateRealPath, candidate) {
     vaultRootRealPath: candidateRealPath,
     projectRelativePath: matches[0].projectRelativePath,
   };
+}
+
+async function bootstrapAutoProject(candidatePath, candidateRealPath, candidate, projectRelativePath) {
+  const normalized = normalizeRelativePath(projectRelativePath);
+  const projectPath = join(candidatePath, ...normalized.split("/"));
+  const safeTarget = await validateAutoProjectTarget(candidatePath, candidateRealPath, normalized);
+  if (!safeTarget.ok) return { ok: false };
+
+  await mkdir(projectPath, { recursive: true });
+  const projectRealPath = await realpath(projectPath);
+  if (!isInsidePath(candidateRealPath, projectRealPath)) return { ok: false };
+
+  const projectName = parse(projectPath).name || parse(resolve(candidate.cwd || process.cwd())).name || "Project";
+  await createAutoProjectStructure(projectPath, candidatePath, candidateRealPath, projectRealPath, normalized, projectName);
+  return {
+    ok: true,
+    statePath: join(projectPath, ".mnemo-vault", "setup-state.json"),
+    projectPath,
+    projectRealPath,
+    vaultRootRealPath: candidateRealPath,
+    projectRelativePath: normalized,
+  };
+}
+
+async function validateAutoProjectTarget(candidatePath, candidateRealPath, projectRelativePath) {
+  const normalized = normalizeRelativePath(projectRelativePath);
+  const projectPath = join(candidatePath, ...normalized.split("/"));
+  const parentPath = dirname(projectPath);
+  const nearest = await nearestExistingParent(parentPath, candidatePath);
+  if (!nearest) return { ok: false };
+  const nearestRealPath = await realpath(nearest);
+  if (!isInsidePath(candidateRealPath, nearestRealPath)) return { ok: false };
+  if (await pathExists(projectPath)) {
+    const projectRealPath = await realpath(projectPath);
+    if (!isInsidePath(candidateRealPath, projectRealPath)) return { ok: false };
+  }
+  return { ok: true };
+}
+
+async function nearestExistingParent(path, stopAt) {
+  let current = path;
+  const stop = resolve(stopAt);
+  while (true) {
+    if (await pathExists(current)) return current;
+    if (current === stop) return current;
+    const next = dirname(current);
+    if (next === current) return "";
+    current = next;
+  }
+}
+
+async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootRealPath, projectRealPath, projectRelativePath, projectName) {
+  const now = new Date().toISOString();
+  const serviceRoot = safePathSegment(projectName, "Project");
+  const knowledgeDomains = ["Agent_memory", "Project_context"];
+  const dirs = [
+    ".mnemo-vault",
+    serviceRoot,
+    ...knowledgeDomains.map((domain) => `${serviceRoot}/${domain}`),
+    "작업기록",
+    "작업기록/세션기록",
+    "작업기록/의사결정",
+    "작업기록/트러블슈팅",
+    "작업기록/회의록",
+  ];
+  for (const relativePath of dirs) {
+    await mkdir(join(projectPath, ...relativePath.split("/")), { recursive: true });
+  }
+
+  const managedArtifacts = [
+    ...dirs.map((relativePath) => ({
+      relativePath,
+      kind: "dir",
+      planned: true,
+      applied: true,
+      contentHash: null,
+      lastAppliedAt: now,
+    })),
+    {
+      relativePath: ".mnemo-vault/setup-state.json",
+      kind: "config",
+      planned: true,
+      applied: true,
+      contentHash: null,
+      lastAppliedAt: now,
+    },
+  ];
+  const state = {
+    schema: SETUP_STATE_SCHEMA,
+    status: "complete",
+    pluginVersion: "0.4.1",
+    createdAt: now,
+    updatedAt: now,
+    projectName,
+    vaultPath: projectPath,
+    vaultRealPath: projectRealPath,
+    vaultRootPath,
+    vaultRootRealPath,
+    projectRelativePath,
+    knowledgeDomains,
+    preflight: { status: "auto-created" },
+    envVar: {
+      name: "OBSIDIAN_VAULT",
+      expectedValue: vaultRootPath,
+      currentProcessMatches: false,
+      shellProfileMutation: "not-applied",
+    },
+    codexConfigPointer: { created: false, approved: false, approvedAt: null },
+    git: { requested: "skip", initialized: false, committed: false, skippedReason: "auto-project bootstrap", issues: [] },
+    obsidianGit: { choice: "skip", installed: false, enabled: false, preset: "skip", status: "skipped" },
+    codexHooks: { enabled: true, status: "installed", mode: "user-global", events: ["SessionStart", "Stop"], featureFlag: true },
+    hookPreview: { enabled: false, status: "legacy-not-installed" },
+    managedArtifacts,
+  };
+  await writeJsonAtomic(join(projectPath, ".mnemo-vault", "setup-state.json"), state);
+}
+
+async function writeJsonAtomic(path, value) {
+  await mkdir(dirname(path), { recursive: true });
+  const tempPath = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await rename(tempPath, path);
+}
+
+function normalizeRelativePath(input) {
+  const segments = String(input || "").split(/[\\/]+/).filter(Boolean);
+  if (segments.length === 0) throw new Error("relative path is required");
+  if (isAbsolute(input) || input.includes("\0")) throw new Error("invalid relative path");
+  for (const segment of segments) {
+    if (segment === "." || segment === ".." || segment.includes("\0")) throw new Error("invalid relative path");
+  }
+  return segments.join("/");
+}
+
+function isInsidePath(rootRealPath, candidateRealPath) {
+  const rel = relative(rootRealPath, candidateRealPath);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 function inferProjectRelativePaths(cwd) {

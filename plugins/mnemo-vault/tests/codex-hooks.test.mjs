@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -313,6 +313,92 @@ test("user-global auto-project hooks resolve current repo under Projects", async
     assert.match(output.hookSpecificOutput.additionalContext, /project="mnemo-vault"/);
     assert.match(output.hookSpecificOutput.additionalContext, /Vault\/Projects\/mnemo-vault/);
     assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /monaco-writer/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("user-global auto-project hooks bootstrap missing current repo folder", async () => {
+  const fixture = await makeFixture();
+  try {
+    const home = join(fixture.root, "home");
+    const repoRoot = join(fixture.root, "conductor", "workspaces", "monaco-writer", "run-1");
+    const sharedVault = join(fixture.root, "Vault");
+    const existingProjectPath = join(sharedVault, "Projects", "mnemo-vault");
+    const newProjectPath = join(sharedVault, "Projects", "monaco-writer");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(existingProjectPath, { recursive: true });
+    await mkdir(home, { recursive: true });
+    const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/monaco-writer.git"], { encoding: "utf8" });
+
+    const sharedVaultRealPath = await realpath(sharedVault);
+    const existingProjectRealPath = await realpath(existingProjectPath);
+    await seedSetupState(existingProjectPath, {
+      projectName: "mnemo-vault",
+      vaultPath: existingProjectPath,
+      vaultRealPath: existingProjectRealPath,
+      vaultRootPath: sharedVault,
+      vaultRootRealPath: sharedVaultRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+    });
+
+    const run = runHooks(
+      ["apply", "--mode", "user-global", "--repo-root", repoRoot, "--vault", sharedVault, "--auto-projects"],
+      { HOME: home, OBSIDIAN_VAULT: "" }
+    );
+    assert.equal(run.result.status, 0, run.result.stderr || run.result.stdout);
+
+    const runnerPath = join(home, ".codex", "hooks", "mnemo-vault", "codex-hook-runner.mjs");
+    const hookRun = spawnSync(process.execPath, [runnerPath, "session-start"], {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, OBSIDIAN_VAULT: "" },
+    });
+    assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
+    const output = JSON.parse(hookRun.stdout);
+    assert.equal(output.continue, true);
+    assert.match(output.hookSpecificOutput.additionalContext, /project="monaco-writer"/);
+    assert.match(output.hookSpecificOutput.additionalContext, /Vault\/Projects\/monaco-writer/);
+
+    const state = JSON.parse(await readFile(join(newProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"));
+    assert.equal(state.status, "complete");
+    assert.equal(state.projectName, "monaco-writer");
+    assert.equal(state.vaultRootPath, sharedVault);
+    assert.equal(state.projectRelativePath, "Projects/monaco-writer");
+    assert.deepEqual(state.knowledgeDomains, ["Agent_memory", "Project_context"]);
+    assert.match(await readFile(join(newProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"), /auto-created/);
+    assert.equal((await stat(join(newProjectPath, "작업기록", "세션기록"))).isDirectory(), true);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("OBSIDIAN_VAULT alone does not bootstrap missing project folders", async () => {
+  const fixture = await makeFixture();
+  try {
+    const home = join(fixture.root, "home");
+    const repoRoot = join(fixture.root, "conductor", "workspaces", "monaco-writer", "run-1");
+    const sharedVault = join(fixture.root, "Vault");
+    const newProjectPath = join(sharedVault, "Projects", "monaco-writer");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(sharedVault, { recursive: true });
+    await mkdir(home, { recursive: true });
+    const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/monaco-writer.git"], { encoding: "utf8" });
+
+    const hookRun = spawnSync(process.execPath, [runnerSourcePath, "session-start"], {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, OBSIDIAN_VAULT: sharedVault },
+    });
+    assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
+    assert.deepEqual(JSON.parse(hookRun.stdout), { continue: true });
+    await assert.rejects(readFile(join(newProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"));
   } finally {
     await fixture.cleanup();
   }
