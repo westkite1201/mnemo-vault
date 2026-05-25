@@ -118,7 +118,7 @@ project memory under `Projects/<project>/`. Users do not need to set
 `OBSIDIAN_VAULT` before installing repo-local hooks.
 
 For Conductor users with many workspaces, install user-global auto-project
-hooks once per computer after project folders exist under the shared vault:
+hooks once per computer:
 
 ```bash
 node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vault /path/to/obsidian-vault --auto-projects
@@ -126,7 +126,9 @@ node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vaul
 
 With `--auto-projects`, the global hook runner infers the current Git
 remote/repo name and loads `/path/to/obsidian-vault/Projects/<repo-name>/`.
-It does not inject the vault root's direct setup-state into unrelated repos.
+If that project folder does not exist yet, the approved global hook creates a
+minimal project folder, work-log folders, and setup-state automatically. It
+does not inject the vault root's direct setup-state into unrelated repos.
 
 Install modes:
 
@@ -135,7 +137,8 @@ Install modes:
 - `user-global`: installs under `~/.codex/` for advanced users who explicitly
   want the hook dispatcher available outside one project. Add
   `--auto-projects` to make one computer-level hook installation resolve each
-  Conductor workspace to `Projects/<repo-name>`.
+  Conductor workspace to `Projects/<repo-name>`, creating the project folder
+  on first use when needed.
 
 `repo-local` accepts any directory inside the Git worktree and normalizes it to
 the Git root before writing `<repo>/.codex/`. It also creates or updates
@@ -188,5 +191,6 @@ then approved Codex hook pointers (`<repo>/.codex/mnemo-vault.local.json`
 and `~/.codex/mnemo-vault.local.json`), then the optional approved pointer
 at `~/.mnemo-vault/config.json`. When only the approved global pointer exists,
 mnemo-vault infers the current project from the Git remote/repo name and looks
-for `Projects/<repo-name>/`, which keeps new Conductor workspaces from needing a
-full setup repeat.
+for `Projects/<repo-name>/`. With an approved user-global `--auto-projects`
+hook pointer, that project folder is created on first use when missing, which
+keeps new Conductor workspaces from needing a full setup repeat.
