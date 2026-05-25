@@ -329,6 +329,22 @@ test("user-global auto-project hooks bootstrap missing current repo folder", asy
     await mkdir(repoRoot, { recursive: true });
     await mkdir(existingProjectPath, { recursive: true });
     await mkdir(home, { recursive: true });
+    await writeFile(join(repoRoot, "README.md"), "# Monaco Writer\n\nCollaborative writing app.\n", "utf8");
+    await writeFile(
+      join(repoRoot, "package.json"),
+      JSON.stringify(
+        {
+          name: "monaco-writer",
+          description: "Collaborative Monaco writing workspace",
+          scripts: { dev: "vite", test: "vitest", build: "vite build" },
+          dependencies: { react: "^19.0.0", vite: "^7.0.0" },
+        },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    await mkdir(join(repoRoot, "src"), { recursive: true });
     const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
     assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
     spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/monaco-writer.git"], { encoding: "utf8" });
@@ -371,6 +387,19 @@ test("user-global auto-project hooks bootstrap missing current repo folder", asy
     assert.deepEqual(state.knowledgeDomains, ["Agent_memory", "Project_context"]);
     assert.match(await readFile(join(newProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"), /auto-created/);
     assert.equal((await stat(join(newProjectPath, "작업기록", "세션기록"))).isDirectory(), true);
+    const overview = JSON.parse(await readFile(join(newProjectPath, ".mnemo-vault", "codebase-overview.json"), "utf8"));
+    assert.equal(overview.schema, "mnemo-vault/codebase-overview/v1");
+    assert.equal(overview.projectName, "monaco-writer");
+    assert.equal(overview.summary, "Collaborative Monaco writing workspace");
+    assert.deepEqual(overview.commands.map((entry) => entry.command), ["npm run dev", "npm run build", "npm run test"]);
+    assert.deepEqual(overview.frameworks, ["React", "Vite"]);
+    assert.ok(overview.inputs["package.json"]);
+    const overviewMarkdown = await readFile(join(newProjectPath, "프로젝트 개요.md"), "utf8");
+    assert.match(overviewMarkdown, /# 프로젝트 개요/);
+    assert.match(overviewMarkdown, /Collaborative Monaco writing workspace/);
+    assert.match(overviewMarkdown, /`src\/`/);
+    assert.ok(state.managedArtifacts.some((entry) => entry.relativePath === ".mnemo-vault/codebase-overview.json"));
+    assert.ok(state.managedArtifacts.some((entry) => entry.relativePath === "프로젝트 개요.md"));
   } finally {
     await fixture.cleanup();
   }

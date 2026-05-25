@@ -1,14 +1,17 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { access, mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { access, mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 const SETUP_STATE_SCHEMA = "mnemo-vault/setup-state/v1";
 const CODEX_CONFIG_SCHEMA = "mnemo-vault/codex-config/v1";
 const CODEX_CONFIG_CREATED_BY = "mnemo-vault-codex-setup";
 const CODEX_HOOKS_POINTER_SCHEMA = "mnemo-vault/codex-hooks-pointer/v1";
 const CODEX_HOOKS_POINTER_CREATED_BY = "mnemo-vault-codex-hooks";
+const CODEBASE_OVERVIEW_SCHEMA = "mnemo-vault/codebase-overview/v1";
 
 const event = normalizeEventName(process.argv[2] || "");
 
@@ -269,7 +272,15 @@ async function bootstrapAutoProject(candidatePath, candidateRealPath, candidate,
   if (!isInsidePath(candidateRealPath, projectRealPath)) return { ok: false };
 
   const projectName = parse(projectPath).name || parse(resolve(candidate.cwd || process.cwd())).name || "Project";
-  await createAutoProjectStructure(projectPath, candidatePath, candidateRealPath, projectRealPath, normalized, projectName);
+  await createAutoProjectStructure(
+    projectPath,
+    candidatePath,
+    candidateRealPath,
+    projectRealPath,
+    normalized,
+    projectName,
+    candidate.cwd || process.cwd()
+  );
   return {
     ok: true,
     statePath: join(projectPath, ".mnemo-vault", "setup-state.json"),
@@ -307,7 +318,7 @@ async function nearestExistingParent(path, stopAt) {
   }
 }
 
-async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootRealPath, projectRealPath, projectRelativePath, projectName) {
+async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootRealPath, projectRealPath, projectRelativePath, projectName, repoCwd) {
   const now = new Date().toISOString();
   const serviceRoot = safePathSegment(projectName, "Project");
   const knowledgeDomains = ["Agent_memory", "Project_context"];
@@ -325,6 +336,8 @@ async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootR
     await mkdir(join(projectPath, ...relativePath.split("/")), { recursive: true });
   }
 
+  const overview = await buildCodebaseOverview(repoCwd, projectName, now);
+  const overviewMarkdown = renderCodebaseOverviewMarkdown(overview);
   const managedArtifacts = [
     ...dirs.map((relativePath) => ({
       relativePath,
@@ -340,6 +353,22 @@ async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootR
       planned: true,
       applied: true,
       contentHash: null,
+      lastAppliedAt: now,
+    },
+    {
+      relativePath: ".mnemo-vault/codebase-overview.json",
+      kind: "config",
+      planned: true,
+      applied: true,
+      contentHash: contentHash(JSON.stringify(overview)),
+      lastAppliedAt: now,
+    },
+    {
+      relativePath: "프로젝트 개요.md",
+      kind: "file",
+      planned: true,
+      applied: true,
+      contentHash: contentHash(overviewMarkdown),
       lastAppliedAt: now,
     },
   ];
@@ -370,7 +399,230 @@ async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootR
     hookPreview: { enabled: false, status: "legacy-not-installed" },
     managedArtifacts,
   };
+  await writeJsonAtomic(join(projectPath, ".mnemo-vault", "codebase-overview.json"), overview);
+  await writeFileIfMissing(join(projectPath, "프로젝트 개요.md"), overviewMarkdown);
   await writeJsonAtomic(join(projectPath, ".mnemo-vault", "setup-state.json"), state);
+}
+
+async function buildCodebaseOverview(cwd, projectName, generatedAt) {
+  const repoRoot = gitRoot(cwd) || resolve(cwd || process.cwd());
+  const remoteUrl = runGit(repoRoot, ["remote", "get-url", "origin"]);
+  const packageJson = await readJsonObjectIfExists(join(repoRoot, "package.json"), "package.json", [], false);
+  const pyproject = await readSmallText(join(repoRoot, "pyproject.toml"));
+  const readme = await readFirstExistingSmallText(repoRoot, ["README.md", "README.mdx", "readme.md"]);
+  const files = await listTopLevelEntries(repoRoot);
+  const frameworks = inferFrameworks(packageJson, pyproject, files);
+  return {
+    schema: CODEBASE_OVERVIEW_SCHEMA,
+    generatedAt,
+    generator: "mnemo-vault auto-project bootstrap",
+    projectName,
+    repoRoot,
+    remoteUrl,
+    summary: inferSummary(projectName, readme, packageJson),
+    languages: inferLanguages(files),
+    frameworks,
+    commands: inferCommands(repoRoot, packageJson, pyproject),
+    entrypoints: inferEntrypoints(files, packageJson),
+    topDirectories: files.filter((entry) => entry.type === "dir").slice(0, 16),
+    topFiles: files.filter((entry) => entry.type === "file").slice(0, 16),
+    inputs: await overviewInputHashes(repoRoot),
+    scan: {
+      mode: "shallow",
+      maxDepth: 1,
+      note: "Generated from top-level files and common config only; refresh with a deeper scan if this becomes stale.",
+    },
+  };
+}
+
+async function listTopLevelEntries(repoRoot) {
+  let entries = [];
+  try {
+    entries = await readdir(repoRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const ignored = new Set([".git", "node_modules", ".next", "dist", "build", "coverage", ".turbo", ".cache", ".venv", "vendor"]);
+  return entries
+    .filter((entry) => !ignored.has(entry.name))
+    .filter((entry) => !entry.name.startsWith(".") || [".github", ".codex", ".claude"].includes(entry.name))
+    .map((entry) => ({
+      path: entry.name,
+      type: entry.isDirectory() ? "dir" : entry.isFile() ? "file" : "other",
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+async function overviewInputHashes(repoRoot) {
+  const names = [
+    "README.md",
+    "README.mdx",
+    "package.json",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "bun.lockb",
+    "pyproject.toml",
+    "requirements.txt",
+    "Makefile",
+  ];
+  const hashes = {};
+  for (const name of names) {
+    const text = await readSmallText(join(repoRoot, name));
+    if (text) hashes[name] = contentHash(text);
+  }
+  return hashes;
+}
+
+function inferSummary(projectName, readme, packageJson) {
+  if (packageJson?.description) return String(packageJson.description).trim();
+  const readmeTitle = readme.split("\n").find((line) => /^#\s+/.test(line));
+  if (readmeTitle) return readmeTitle.replace(/^#\s+/, "").trim();
+  return `${projectName} codebase overview generated from a shallow repository scan.`;
+}
+
+function inferLanguages(files) {
+  const extensions = files
+    .filter((entry) => entry.type === "file")
+    .map((entry) => extname(entry.path).toLowerCase())
+    .filter(Boolean);
+  const languages = [];
+  if (extensions.some((ext) => [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"].includes(ext))) languages.push("JavaScript/TypeScript");
+  if (extensions.includes(".py")) languages.push("Python");
+  if (extensions.includes(".go")) languages.push("Go");
+  if (extensions.includes(".rs")) languages.push("Rust");
+  if (extensions.includes(".swift")) languages.push("Swift");
+  if (extensions.includes(".kt") || extensions.includes(".kts")) languages.push("Kotlin");
+  if (extensions.includes(".java")) languages.push("Java");
+  if (extensions.includes(".rb")) languages.push("Ruby");
+  return uniqueValues(languages);
+}
+
+function inferFrameworks(packageJson, pyproject, files) {
+  const deps = {
+    ...(packageJson?.dependencies || {}),
+    ...(packageJson?.devDependencies || {}),
+  };
+  const names = new Set(Object.keys(deps));
+  const frameworks = [];
+  if (names.has("next")) frameworks.push("Next.js");
+  if (names.has("react")) frameworks.push("React");
+  if (names.has("vue")) frameworks.push("Vue");
+  if (names.has("svelte")) frameworks.push("Svelte");
+  if (names.has("vite")) frameworks.push("Vite");
+  if (names.has("express")) frameworks.push("Express");
+  if (names.has("fastify")) frameworks.push("Fastify");
+  if (names.has("tailwindcss")) frameworks.push("Tailwind CSS");
+  if (/fastapi/i.test(pyproject)) frameworks.push("FastAPI");
+  if (/django/i.test(pyproject)) frameworks.push("Django");
+  if (files.some((entry) => entry.path === "Dockerfile")) frameworks.push("Docker");
+  if (files.some((entry) => entry.path === "turbo.json")) frameworks.push("Turborepo");
+  if (files.some((entry) => entry.path === "nx.json")) frameworks.push("Nx");
+  return uniqueValues(frameworks);
+}
+
+function inferCommands(repoRoot, packageJson, pyproject) {
+  const commands = [];
+  if (packageJson?.scripts && typeof packageJson.scripts === "object") {
+    const runner = packageManager(repoRoot);
+    for (const name of ["dev", "build", "test", "lint", "typecheck", "check"]) {
+      if (packageJson.scripts[name]) commands.push({ name, command: `${runner} ${name}` });
+    }
+  }
+  if (pyproject) {
+    commands.push({ name: "python-test", command: "pytest" });
+  }
+  return commands;
+}
+
+function packageManager(repoRoot) {
+  if (existsSync(join(repoRoot, "pnpm-lock.yaml"))) return "pnpm";
+  if (existsSync(join(repoRoot, "yarn.lock"))) return "yarn";
+  if (existsSync(join(repoRoot, "bun.lockb"))) return "bun";
+  return "npm run";
+}
+
+function inferEntrypoints(files, packageJson) {
+  const common = ["src", "app", "pages", "packages", "apps", "server", "api", "lib", "main.py", "index.js"];
+  const top = new Set(files.map((entry) => entry.path));
+  const entrypoints = common.filter((name) => top.has(name));
+  if (packageJson?.main) entrypoints.unshift(String(packageJson.main));
+  return uniqueValues(entrypoints).slice(0, 12);
+}
+
+function renderCodebaseOverviewMarkdown(overview) {
+  const commands = overview.commands.length > 0
+    ? overview.commands.map((entry) => `- \`${entry.command}\`: ${entry.name}`).join("\n")
+    : "- No common commands detected from shallow scan.";
+  const dirs = overview.topDirectories.length > 0
+    ? overview.topDirectories.map((entry) => `- \`${entry.path}/\``).join("\n")
+    : "- No top-level directories detected.";
+  const files = overview.topFiles.length > 0
+    ? overview.topFiles.map((entry) => `- \`${entry.path}\``).join("\n")
+    : "- No top-level files detected.";
+  const frameworks = overview.frameworks.length > 0 ? overview.frameworks.join(", ") : "Unknown from shallow scan";
+  const languages = overview.languages.length > 0 ? overview.languages.join(", ") : "Unknown from shallow scan";
+  return `# 프로젝트 개요
+
+generated: ${overview.generatedAt}
+source: ${overview.generator}
+repo: ${overview.repoRoot}
+remote: ${overview.remoteUrl || "unknown"}
+
+## 한 줄 요약
+${overview.summary}
+
+## 감지된 스택
+- languages: ${languages}
+- frameworks: ${frameworks}
+
+## 주요 명령
+${commands}
+
+## 주요 디렉터리
+${dirs}
+
+## 주요 파일
+${files}
+
+## 에이전트 메모
+- This overview is a shallow fingerprint, not a full architecture review.
+- Refresh it after major framework, package, or repository layout changes.
+- Do not treat this file as authoritative if it conflicts with current repo files.
+`;
+}
+
+async function writeFileIfMissing(path, content) {
+  if (await pathExists(path)) return;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, { encoding: "utf8", flag: "wx" });
+}
+
+async function readFirstExistingSmallText(root, names) {
+  for (const name of names) {
+    const text = await readSmallText(join(root, name));
+    if (text) return text;
+  }
+  return "";
+}
+
+async function readSmallText(path) {
+  try {
+    const info = await stat(path);
+    if (!info.isFile() || info.size > 256 * 1024) return "";
+    return await readFile(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function gitRoot(cwd) {
+  const root = runGit(cwd, ["rev-parse", "--show-toplevel"]);
+  return root ? root.trim() : "";
+}
+
+function contentHash(value) {
+  return createHash("sha256").update(String(value || ""), "utf8").digest("hex");
 }
 
 async function writeJsonAtomic(path, value) {

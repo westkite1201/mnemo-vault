@@ -127,7 +127,9 @@ node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vaul
 With `--auto-projects`, the global hook runner infers the current Git
 remote/repo name and loads `/path/to/obsidian-vault/Projects/<repo-name>/`.
 If that project folder does not exist yet, the approved global hook creates a
-minimal project folder, work-log folders, and setup-state automatically. It
+minimal project folder, work-log folders, setup-state, and a shallow codebase
+overview automatically. The overview is saved as `프로젝트 개요.md` for humans
+and `.mnemo-vault/codebase-overview.json` as a machine-readable fingerprint. It
 does not inject the vault root's direct setup-state into unrelated repos.
 
 Install modes:
@@ -192,5 +194,6 @@ and `~/.codex/mnemo-vault.local.json`), then the optional approved pointer
 at `~/.mnemo-vault/config.json`. When only the approved global pointer exists,
 mnemo-vault infers the current project from the Git remote/repo name and looks
 for `Projects/<repo-name>/`. With an approved user-global `--auto-projects`
-hook pointer, that project folder is created on first use when missing, which
-keeps new Conductor workspaces from needing a full setup repeat.
+hook pointer, that project folder and its initial shallow codebase overview are
+created on first use when missing, which keeps new Conductor workspaces from
+needing a full setup repeat.
