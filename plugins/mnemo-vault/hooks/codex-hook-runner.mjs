@@ -65,7 +65,7 @@ async function resolveHookVault(hookInput) {
 
   const userPointerPath = join(home, ".codex", "mnemo-vault.local.json");
   if (await pathExists(userPointerPath)) {
-    candidates.push({ source: "userCodexPointer", pointerPath: userPointerPath });
+    candidates.push({ source: "userCodexPointer", pointerPath: userPointerPath, cwd });
   }
 
   const approvedConfigPath = codexConfigPath(home);
