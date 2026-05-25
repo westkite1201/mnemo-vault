@@ -302,7 +302,7 @@ test("user-global auto-project hooks resolve current repo under Projects", async
 
     const runnerPath = join(home, ".codex", "hooks", "mnemo-vault", "codex-hook-runner.mjs");
     const hookRun = spawnSync(process.execPath, [runnerPath, "session-start"], {
-      cwd: repoRoot,
+      cwd: fixture.root,
       input: JSON.stringify({ cwd: repoRoot }),
       encoding: "utf8",
       env: { ...process.env, HOME: home, OBSIDIAN_VAULT: "" },
