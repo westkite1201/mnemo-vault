@@ -148,10 +148,12 @@ the Git root before writing `<repo>/.codex/`. It also creates or updates
 
 The installer keeps responsibilities separate: `config.toml` enables
 `[features].codex_hooks = true`, while `hooks.json` stores the `SessionStart`
-and `Stop` command hooks. `SessionStart` injects compact project/vault context;
-`Stop` reminds Codex to save important session decisions. Existing hooks are
-preserved, invalid config files fail safely, duplicate commands are avoided, and
-the output includes rollback plus skip guidance.
+and `Stop` command hooks. `SessionStart` injects compact project/vault context,
+the shallow codebase overview summary when available, and a `vault_warning` when
+the resolved vault appears to differ from the Obsidian app's open vault. `Stop`
+reminds Codex to save important session decisions. Existing hooks are preserved,
+invalid config files fail safely, duplicate commands are avoided, and the output
+includes rollback plus skip guidance.
 
 For first-time setup, repo-local hooks can finish the beginner path when vault
 files are already created but Codex has no resolver yet. In that case the
@@ -196,4 +198,7 @@ mnemo-vault infers the current project from the Git remote/repo name and looks
 for `Projects/<repo-name>/`. With an approved user-global `--auto-projects`
 hook pointer, that project folder and its initial shallow codebase overview are
 created on first use when missing, which keeps new Conductor workspaces from
-needing a full setup repeat.
+needing a full setup repeat. Subsequent `SessionStart` hooks read the
+machine-readable overview and inject only the short summary, common commands,
+and entrypoints so sessions start with useful context without a full repository
+crawl.

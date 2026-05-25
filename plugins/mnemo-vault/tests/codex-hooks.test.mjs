@@ -378,6 +378,9 @@ test("user-global auto-project hooks bootstrap missing current repo folder", asy
     assert.equal(output.continue, true);
     assert.match(output.hookSpecificOutput.additionalContext, /project="monaco-writer"/);
     assert.match(output.hookSpecificOutput.additionalContext, /Vault\/Projects\/monaco-writer/);
+    assert.match(output.hookSpecificOutput.additionalContext, /codebase_summary="Collaborative Monaco writing workspace"/);
+    assert.match(output.hookSpecificOutput.additionalContext, /codebase_commands=\["npm run dev","npm run build","npm run test"\]/);
+    assert.match(output.hookSpecificOutput.additionalContext, /overview_path="프로젝트 개요\.md"/);
 
     const state = JSON.parse(await readFile(join(newProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"));
     assert.equal(state.status, "complete");
@@ -428,6 +431,55 @@ test("OBSIDIAN_VAULT alone does not bootstrap missing project folders", async ()
     assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
     assert.deepEqual(JSON.parse(hookRun.stdout), { continue: true });
     await assert.rejects(readFile(join(newProjectPath, ".mnemo-vault", "setup-state.json"), "utf8"));
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("Node hook runner warns when Obsidian open vault differs from resolved vault", async () => {
+  const fixture = await makeFixture();
+  try {
+    const home = join(fixture.root, "home");
+    const repoRoot = join(fixture.root, "conductor", "workspaces", "mnemo-vault", "apia-v1");
+    const resolvedVault = join(fixture.root, "Vault");
+    const openVault = join(fixture.root, "Vault", "SecondBrain");
+    const projectPath = join(resolvedVault, "Projects", "mnemo-vault");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(projectPath, { recursive: true });
+    await mkdir(openVault, { recursive: true });
+    await mkdir(join(home, "Library", "Application Support", "obsidian"), { recursive: true });
+    await writeFile(
+      join(home, "Library", "Application Support", "obsidian", "obsidian.json"),
+      `${JSON.stringify({ vaults: { open: { path: openVault, open: true, ts: 1 } } }, null, 2)}\n`,
+      "utf8"
+    );
+    const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/mnemo-vault.git"], { encoding: "utf8" });
+
+    const resolvedVaultRealPath = await realpath(resolvedVault);
+    const projectRealPath = await realpath(projectPath);
+    await seedSetupState(projectPath, {
+      projectName: "mnemo-vault",
+      vaultPath: projectPath,
+      vaultRealPath: projectRealPath,
+      vaultRootPath: resolvedVault,
+      vaultRootRealPath: resolvedVaultRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+    });
+
+    const hookRun = spawnSync(process.execPath, [runnerSourcePath, "session-start"], {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, OBSIDIAN_VAULT: resolvedVault },
+    });
+    assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
+    const output = JSON.parse(hookRun.stdout);
+    assert.equal(output.continue, true);
+    assert.match(output.hookSpecificOutput.additionalContext, /vault_warning=/);
+    assert.match(output.hookSpecificOutput.additionalContext, /SecondBrain/);
+    assert.match(output.hookSpecificOutput.additionalContext, /OBSIDIAN_VAULT points to/);
   } finally {
     await fixture.cleanup();
   }
