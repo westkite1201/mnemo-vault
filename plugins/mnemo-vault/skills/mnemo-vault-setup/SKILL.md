@@ -33,6 +33,10 @@ or prepare Obsidian Git integration.
   runner may create a missing `Projects/<repo-name>/` folder with minimal
   work-log directories, complete setup-state, `프로젝트 개요.md`, and
   `.mnemo-vault/codebase-overview.json` on first use.
+- SessionStart should inject only compact project context plus the shallow
+  overview summary/commands/entrypoints when available, and include a
+  `vault_warning` if the resolved vault path appears to differ from the
+  Obsidian app's open vault.
 - If neither resolver works, report `action_required_env` and stop mutation.
 - Do not depend on repository root scripts, root `bin/`, or legacy Claude-only
   environment variables.
