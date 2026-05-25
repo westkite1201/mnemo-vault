@@ -81,8 +81,10 @@ node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vaul
 이 모드에서는 각 workspace의 Git repo 이름을 기준으로
 `<Obsidian vault>/Projects/<repo-name>/`만 자동 주입합니다. 해당 프로젝트
 폴더가 아직 없으면 승인된 전역 hook이 최소 프로젝트 폴더, 작업기록 폴더,
-setup-state를 자동 생성합니다. vault 루트의 기존 setup-state가 다른
-프로젝트라면 그 내용을 엉뚱한 repo에 주입하지 않습니다.
+setup-state, 얕은 코드베이스 개요를 자동 생성합니다. 생성되는 개요는
+`프로젝트 개요.md`와 `.mnemo-vault/codebase-overview.json`입니다. vault
+루트의 기존 setup-state가 다른 프로젝트라면 그 내용을 엉뚱한 repo에
+주입하지 않습니다.
 
 ## 3. 평소에 쓰는 명령
 

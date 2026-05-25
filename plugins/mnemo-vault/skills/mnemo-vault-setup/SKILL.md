@@ -31,7 +31,8 @@ or prepare Obsidian Git integration.
   `Projects/<repo-name>/` automatically.
 - When an approved user-global hook pointer has `autoProjects: true`, the hook
   runner may create a missing `Projects/<repo-name>/` folder with minimal
-  work-log directories and complete setup-state on first use.
+  work-log directories, complete setup-state, `프로젝트 개요.md`, and
+  `.mnemo-vault/codebase-overview.json` on first use.
 - If neither resolver works, report `action_required_env` and stop mutation.
 - Do not depend on repository root scripts, root `bin/`, or legacy Claude-only
   environment variables.
@@ -192,7 +193,8 @@ Guidance by question type:
    - Explain that `user-global --auto-projects` installs one computer-level
      hook dispatcher under `~/.codex/` and resolves each Git repo to
      `Projects/<repo-name>`, creating that project folder on first use when it
-     is missing, instead of injecting an unrelated vault-root setup-state.
+     is missing and seeding a shallow codebase overview, instead of injecting
+     an unrelated vault-root setup-state.
    - Summarize that `config.toml` enables `[features].codex_hooks = true`,
      `hooks.json` stores the `SessionStart` and `Stop` command hooks,
      `.codex/mnemo-vault.local.json` stores the user's approved vault
