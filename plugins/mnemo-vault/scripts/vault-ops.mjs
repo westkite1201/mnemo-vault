@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   basenameWithoutExtension,
   catalogPath,
   contentHash,
+  nowIso,
   normalizeVaultRelativePath,
   pathExists,
   resolveVault,
@@ -15,10 +16,42 @@ import {
   typeFromCategory,
   uniqueValues,
   validatePlannedVaultTarget,
+  writeJsonAtomic,
 } from "./vault-core.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const scriptDir = dirname(fileURLToPath(import.meta.url));
+const CODEBASE_RESEARCH_SCHEMA = "mnemo-vault/codebase-research/v1";
+const CODEBASE_RESEARCH_MARKER = "Managed by mnemo-vault codebase-research";
+const CODEBASE_SCAN_FILE_LIMIT = 2500;
+const CODEBASE_READ_BYTES = 160_000;
+const CODEBASE_IGNORE_DIRS = new Set([
+  ".cache",
+  ".codex",
+  ".context",
+  ".git",
+  ".gstack",
+  ".mnemo-vault",
+  ".next",
+  ".nuxt",
+  ".obsidian",
+  ".output",
+  ".parcel-cache",
+  ".pnpm-store",
+  ".pytest_cache",
+  ".turbo",
+  ".venv",
+  "build",
+  "coverage",
+  "dist",
+  "node_modules",
+  "out",
+  "target",
+  "tmp",
+  "vendor",
+  "venv",
+  "__pycache__",
+]);
 
 main().catch((error) => {
   printJson({
@@ -31,7 +64,7 @@ main().catch((error) => {
 
 async function main() {
   const action = args.action;
-  if (!["recall", "session-save", "pr-checkpoint", "vault"].includes(action)) {
+  if (!["recall", "session-save", "pr-checkpoint", "codebase-research", "vault"].includes(action)) {
     throw new Error(`unknown action: ${action || ""}`);
   }
 
@@ -51,6 +84,13 @@ async function main() {
 
   if (action === "pr-checkpoint") {
     const result = await prCheckpoint();
+    printJson(result);
+    process.exit(result.status === "ok" ? 0 : 1);
+    return;
+  }
+
+  if (action === "codebase-research") {
+    const result = await codebaseResearch();
     printJson(result);
     process.exit(result.status === "ok" ? 0 : 1);
     return;
@@ -382,6 +422,63 @@ async function prCheckpoint() {
   };
 }
 
+async function codebaseResearch() {
+  const vault = await resolveManagedVault();
+  if (!vault.ok) return vault;
+
+  const projectRoot = resolve(args.projectRoot || process.env.MNEMO_VAULT_PROJECT_ROOT || process.env.PWD || process.cwd());
+  const rawResearchNotes = await resolveTextInput(args.detail, args.detailFile);
+  const research = await buildCodebaseResearch(projectRoot, rawResearchNotes);
+  const redactor = await loadRedactor();
+  const redactedResearch = redactJsonValue(redactor, research);
+  redactedResearch.redaction = redactor.summary();
+
+  const serviceRoot = inferServiceRoot(vault.setupState);
+  const markdownRelativePath = `${serviceRoot}/Project_context/codebase-deep-research.md`;
+  const jsonRelativePath = ".mnemo-vault/codebase-research.json";
+  const markdownTarget = await validatePlannedVaultTarget(vault.vaultPath, markdownRelativePath);
+  const jsonTarget = await validatePlannedVaultTarget(vault.vaultPath, jsonRelativePath);
+  await assertManagedCodebaseResearchTarget(markdownTarget.targetPath);
+
+  const preExistingGit = inspectGitRepository(vault.vaultPath);
+  redactedResearch.artifacts = {
+    markdownPath: markdownTarget.normalized,
+    jsonPath: jsonTarget.normalized,
+  };
+  const markdown = renderCodebaseResearchMarkdown(redactedResearch);
+  await writeJsonAtomic(jsonTarget.targetPath, redactedResearch);
+  await writeManagedTextFile(markdownTarget.targetPath, markdown);
+  const setupStateChanged = await ensureCodebaseResearchManagedArtifacts(vault, [
+    { relativePath: jsonRelativePath, kind: "config" },
+    { relativePath: markdownRelativePath, kind: "file" },
+  ]);
+  const changedPaths = setupStateChanged
+    ? [jsonTarget.normalized, markdownTarget.normalized, ".mnemo-vault/setup-state.json"]
+    : [jsonTarget.normalized, markdownTarget.normalized];
+  const git =
+    preExistingGit.isGitRepo && preExistingGit.status.length > 0
+      ? {
+          attempted: false,
+          committed: false,
+          reason: `skipped commit because pre-existing git changes make codebase-research ambiguous: ${preExistingGit.status.join(", ")}`,
+        }
+      : await maybeCommitPaths(vault.vaultPath, changedPaths, args.commitMessage || "docs: refresh codebase deep research");
+
+  return {
+    status: "ok",
+    action: "codebase-research",
+    schema: redactedResearch.schema,
+    projectRoot: redactedResearch.projectRoot,
+    lastScannedCommit: redactedResearch.lastScannedCommit,
+    fileCount: redactedResearch.source.fileCount,
+    fileCountTruncated: redactedResearch.source.truncated,
+    markdownPath: redactedResearch.artifacts.markdownPath,
+    jsonPath: redactedResearch.artifacts.jsonPath,
+    redaction: redactedResearch.redaction,
+    git,
+  };
+}
+
 async function vaultCommand() {
   const subaction = args.subaction;
   const vault = await resolveManagedVault({ allowIncomplete: true });
@@ -588,6 +685,599 @@ async function collectMarkdownFiles(rootDir) {
       }
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Codebase research helpers
+// ---------------------------------------------------------------------------
+
+async function buildCodebaseResearch(projectRoot, agentResearchNotes) {
+  const git = collectCodebaseGit(projectRoot);
+  const repoRoot = git.repoRoot || projectRoot;
+  const allFiles = await collectCodebaseFileList(repoRoot, git.gitAvailable);
+  const scannedFiles = allFiles.slice(0, CODEBASE_SCAN_FILE_LIMIT);
+  const summary = await summarizeProjectIdentity(repoRoot, scannedFiles);
+  const commands = await detectCodebaseCommands(repoRoot, scannedFiles);
+  const tests = detectCodebaseTests(scannedFiles);
+  const frameworkSignals = collectFrameworkSignals(scannedFiles);
+
+  return {
+    schema: CODEBASE_RESEARCH_SCHEMA,
+    generatedAt: nowIso(),
+    projectRoot: repoRoot,
+    lastScannedCommit: git.headCommit,
+    git,
+    summary,
+    source: {
+      fileCount: allFiles.length,
+      scannedFileCount: scannedFiles.length,
+      truncated: allFiles.length > scannedFiles.length,
+      scanLimit: CODEBASE_SCAN_FILE_LIMIT,
+      ignoredDirectories: [...CODEBASE_IGNORE_DIRS].sort(),
+    },
+    languages: summarizeLanguages(scannedFiles),
+    frameworkSignals,
+    configFiles: collectResearchConfigFiles(scannedFiles),
+    directories: summarizeCodebaseDirectories(scannedFiles),
+    entrypoints: detectCodebaseEntryPoints(scannedFiles),
+    commands,
+    tests,
+    repositorySurfaces: collectRepositorySurfaces(scannedFiles),
+    agentResearchNotes: String(agentResearchNotes || "").trim(),
+    risksAndFollowups: buildCodebaseResearchFollowups({
+      git,
+      allFiles,
+      scannedFiles,
+      commands,
+      tests,
+      frameworkSignals,
+    }),
+  };
+}
+
+function collectCodebaseGit(projectRoot) {
+  const root = resolve(projectRoot || process.cwd());
+  if (!commandExists("git")) {
+    return emptyCodebaseGit(root, "git command not available");
+  }
+  const repoCheck = run("git", ["-C", root, "rev-parse", "--show-toplevel"]);
+  if (repoCheck.status !== 0) {
+    return emptyCodebaseGit(root, "project root is not a git repository");
+  }
+  const repoRoot = repoCheck.stdout.trim() || root;
+  const headCommit = run("git", ["-C", repoRoot, "rev-parse", "HEAD"]).stdout.trim();
+  const shortHead = run("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"]).stdout.trim();
+  const branch = run("git", ["-C", repoRoot, "branch", "--show-current"]).stdout.trim();
+  const remoteUrl = safeRemoteUrl(run("git", ["-C", repoRoot, "remote", "get-url", "origin"]).stdout.trim());
+  const status = run("git", ["-C", repoRoot, "status", "--short"]).stdout.trim().split("\n").filter(Boolean);
+  return {
+    available: true,
+    issue: "",
+    repoRoot,
+    branch,
+    headCommit,
+    shortHead,
+    remoteUrl,
+    status,
+  };
+}
+
+function emptyCodebaseGit(root, issue) {
+  return {
+    available: false,
+    issue,
+    repoRoot: root,
+    branch: "",
+    headCommit: "",
+    shortHead: "",
+    remoteUrl: "",
+    status: [],
+  };
+}
+
+function safeRemoteUrl(remoteUrl) {
+  if (!remoteUrl) return "";
+  try {
+    const parsed = new URL(remoteUrl);
+    parsed.username = "";
+    parsed.password = "";
+    return parsed.toString().replace(/\/$/, "");
+  } catch {
+    return remoteUrl.replace(/:\/\/[^/@]+@/, "://");
+  }
+}
+
+async function collectCodebaseFileList(repoRoot, gitAvailable) {
+  const files = gitAvailable ? collectCodebaseFilesFromGit(repoRoot) : [];
+  const fallbackFiles = files.length > 0 ? files : await collectCodebaseFilesFromFs(repoRoot);
+  return uniqueValues(fallbackFiles.map(normalizeRelativeFile).filter(shouldScanCodebaseFile)).sort();
+}
+
+function collectCodebaseFilesFromGit(repoRoot) {
+  const tracked = run("git", ["-C", repoRoot, "ls-files", "-z"]).stdout.split("\0").filter(Boolean);
+  const untracked = run("git", ["-C", repoRoot, "ls-files", "--others", "--exclude-standard", "-z"])
+    .stdout.split("\0")
+    .filter(Boolean)
+    .filter((file) => !isLocalMetadataFile(file));
+  return [...tracked, ...untracked];
+}
+
+async function collectCodebaseFilesFromFs(repoRoot) {
+  const files = [];
+  await walk(repoRoot, "");
+  return files;
+
+  async function walk(currentDir, relativeDir) {
+    let entries = [];
+    try {
+      entries = await readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const rel = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (CODEBASE_IGNORE_DIRS.has(entry.name)) continue;
+        await walk(join(currentDir, entry.name), rel);
+      } else if (entry.isFile()) {
+        files.push(rel);
+      }
+    }
+  }
+}
+
+function normalizeRelativeFile(file) {
+  return String(file || "").replace(/\\/g, "/").replace(/^\.\/+/, "");
+}
+
+function shouldScanCodebaseFile(file) {
+  if (!file || isLocalMetadataFile(file)) return false;
+  if (file.includes("\0")) return false;
+  const segments = file.split("/");
+  if (segments.some((segment) => CODEBASE_IGNORE_DIRS.has(segment))) return false;
+  if (segments.some((segment) => segment === "." || segment === "..")) return false;
+  return true;
+}
+
+async function summarizeProjectIdentity(repoRoot, files) {
+  const readme = await readFirstSmallText(repoRoot, files, [
+    "README.md",
+    "README.ko.md",
+    "project-context.md",
+    "project-context.ko.md",
+    "SPEC.md",
+  ]);
+  const manifest = await readFirstSmallText(repoRoot, files, ["package.json", "pyproject.toml", "go.mod", "Cargo.toml"]);
+  const name = inferProjectNameFromManifest(manifest.content) || inferProjectNameFromReadme(readme.content) || basename(repoRoot);
+  return {
+    name,
+    primaryReadme: readme.relativePath,
+    intro: extractMarkdownIntro(readme.content),
+    manifest: manifest.relativePath,
+  };
+}
+
+async function readFirstSmallText(repoRoot, files, candidates) {
+  for (const relativePath of candidates) {
+    if (!files.includes(relativePath)) continue;
+    const content = await readTextFileIfSmall(join(repoRoot, ...relativePath.split("/")));
+    if (content) return { relativePath, content };
+  }
+  return { relativePath: "", content: "" };
+}
+
+async function readTextFileIfSmall(filePath) {
+  try {
+    const fileStat = await stat(filePath);
+    if (fileStat.size > CODEBASE_READ_BYTES) return "";
+    return await readFile(filePath, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function inferProjectNameFromManifest(content) {
+  if (!content) return "";
+  try {
+    const parsed = JSON.parse(content);
+    if (parsed && typeof parsed.name === "string") return parsed.name;
+  } catch {
+    // Non-JSON manifests are handled below.
+  }
+  const match = content.match(/^\s*name\s*=\s*["']([^"']+)["']/m) || content.match(/^module\s+(.+)$/m);
+  return match ? match[1].trim() : "";
+}
+
+function inferProjectNameFromReadme(content) {
+  const match = String(content || "").match(/^#\s+(.+)$/m);
+  return match ? match[1].trim() : "";
+}
+
+function extractMarkdownIntro(content) {
+  const lines = String(content || "").split(/\r?\n/);
+  const useful = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("[!") || trimmed.startsWith("<") || trimmed.startsWith("```")) continue;
+    if (trimmed.startsWith("#")) {
+      useful.push(trimmed.replace(/^#+\s*/, ""));
+    } else if (!trimmed.startsWith("|") && !trimmed.startsWith("---")) {
+      useful.push(trimmed);
+    }
+    if (useful.join(" ").length > 360 || useful.length >= 4) break;
+  }
+  return useful.join(" ").slice(0, 500);
+}
+
+function summarizeLanguages(files) {
+  const counts = new Map();
+  for (const file of files) {
+    const language = languageNameForFile(file);
+    counts.set(language, (counts.get(language) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([language, count]) => ({ language, count }))
+    .sort((left, right) => right.count - left.count || left.language.localeCompare(right.language))
+    .slice(0, 12);
+}
+
+function languageNameForFile(file) {
+  const base = basename(file).toLowerCase();
+  const ext = extname(base);
+  if (base === "dockerfile") return "Dockerfile";
+  if (base === "makefile") return "Makefile";
+  if ([".md", ".mdx"].includes(ext)) return "Markdown";
+  if ([".js", ".mjs", ".cjs", ".jsx"].includes(ext)) return "JavaScript";
+  if ([".ts", ".tsx", ".mts", ".cts"].includes(ext)) return "TypeScript";
+  if (ext === ".json") return "JSON";
+  if ([".yml", ".yaml"].includes(ext)) return "YAML";
+  if (ext === ".toml") return "TOML";
+  if (ext === ".py") return "Python";
+  if (ext === ".sh") return "Shell";
+  if (ext === ".ps1") return "PowerShell";
+  if (ext === ".go") return "Go";
+  if (ext === ".rs") return "Rust";
+  if ([".css", ".scss"].includes(ext)) return "CSS";
+  if ([".html", ".htm"].includes(ext)) return "HTML";
+  return ext ? ext.slice(1).toUpperCase() : "Other";
+}
+
+function summarizeCodebaseDirectories(files) {
+  const groups = new Map();
+  for (const file of files) {
+    const top = file.includes("/") ? file.split("/")[0] : ".";
+    const group = groups.get(top) || { path: top, fileCount: 0, examples: [] };
+    group.fileCount += 1;
+    if (group.examples.length < 5) group.examples.push(file);
+    groups.set(top, group);
+  }
+  return [...groups.values()]
+    .map((entry) => ({
+      ...entry,
+      purpose: inferTopDirectoryPurpose(entry.path, entry.examples),
+    }))
+    .sort((left, right) => {
+      if (right.fileCount !== left.fileCount) return right.fileCount - left.fileCount;
+      return left.path.localeCompare(right.path);
+    })
+    .slice(0, 20);
+}
+
+function inferTopDirectoryPurpose(path, examples) {
+  if (path === ".") return "Repository-level documentation and configuration.";
+  if (path === "plugins") return "Codex plugin implementation, hooks, skills, scripts, templates, and tests.";
+  if (path === "commands") return "Claude Code slash commands.";
+  if (path === "skills") return "Legacy Claude skill surface kept for compatibility.";
+  if (path === "scripts") return "Repository-level setup and preflight helpers.";
+  if (path === "hooks") return "Legacy hook configuration and shell hook entrypoints.";
+  if (path === "docs") return "Design notes, implementation plans, handoffs, and release notes.";
+  if (path === "qa") return "Quality and recall evaluation fixtures/scripts.";
+  if (path === "agents") return "Vault planning and migration agent prompts.";
+  if (path === "config") return "Shared configuration such as privacy and redaction rules.";
+  if (path === "docker") return "Container build and runtime support.";
+  if (examples.some((file) => file.includes("/test") || file.endsWith(".test.mjs"))) return "Tests and validation support.";
+  return "Project files grouped by repository convention.";
+}
+
+function detectCodebaseEntryPoints(files) {
+  const entrypoints = [];
+  addMatches("Plugin helper script", files, /^plugins\/[^/]+\/scripts\/[^/]+\.(mjs|js|ts)$/);
+  addMatches("Codex hook runner", files, /^plugins\/[^/]+\/hooks\/[^/]+\.(mjs|js|ts)$/);
+  addMatches("Codex skill", files, /^plugins\/[^/]+\/skills\/[^/]+\/SKILL\.md$/);
+  addMatches("Claude slash command", files, /^commands\/[^/]+\.md$/);
+  addMatches("Executable bin", files, /^bin\/[^/]+$/);
+  addMatches("Repository script", files, /^scripts\/[^/]+\.(mjs|js|sh|ps1)$/);
+  addMatches("Docker entry", files, /(^docker-compose\.ya?ml$|^docker\/.+\/Dockerfile$|^Dockerfile$)/);
+  return entrypoints.slice(0, 40);
+
+  function addMatches(role, haystack, pattern) {
+    for (const file of haystack) {
+      if (pattern.test(file)) entrypoints.push({ path: file, role });
+      if (entrypoints.length >= 40) return;
+    }
+  }
+}
+
+function detectCodebaseTests(files) {
+  const testFiles = files.filter((file) =>
+    /(^|\/)(tests?|__tests__)\/.+/.test(file) ||
+    /\.(test|spec)\.(mjs|js|ts|tsx|py)$/.test(file) ||
+    file.startsWith("qa/")
+  );
+  const suites = [];
+  const nodeTestDirs = uniqueValues(testFiles.filter((file) => /\.(test|spec)\.mjs$/.test(file)).map((file) => dirname(file).replace(/\\/g, "/")));
+  if (nodeTestDirs.length > 0) {
+    suites.push({ command: `node --test ${nodeTestDirs[0]}/*.test.mjs`, reason: "Node test runner files detected by naming convention." });
+  }
+  if (files.some((file) => file.startsWith("qa/recall-eval/"))) {
+    suites.push({ command: "node qa/recall-eval/eval.mjs", reason: "Recall quality evaluation harness." });
+  }
+  if (files.some((file) => /^scripts\/test-.+\.sh$/.test(file))) {
+    suites.push({ command: "bash scripts/test-*.sh", reason: "Shell smoke tests for legacy setup/preflight scripts." });
+  }
+  return {
+    fileCount: testFiles.length,
+    files: testFiles.slice(0, 40),
+    suggestedSuites: suites,
+  };
+}
+
+async function detectCodebaseCommands(repoRoot, files) {
+  const commands = [];
+  for (const packageJson of files.filter((file) => basename(file) === "package.json").slice(0, 8)) {
+    commands.push(...await readPackageScriptCommands(repoRoot, packageJson));
+  }
+  for (const makefile of files.filter((file) => basename(file).toLowerCase() === "makefile").slice(0, 4)) {
+    commands.push(...await readMakefileCommands(repoRoot, makefile));
+  }
+  const nodeTestDirs = uniqueValues(files.filter((file) => /\.(test|spec)\.mjs$/.test(file)).map((file) => dirname(file).replace(/\\/g, "/")));
+  if (nodeTestDirs.length > 0) {
+    commands.push({ command: `node --test ${nodeTestDirs[0]}/*.test.mjs`, source: "detected Node test files" });
+  }
+  const checkTarget = files.find((file) => file === "plugins/mnemo-vault/scripts/vault-ops.mjs") || files.find((file) => file.endsWith(".mjs"));
+  if (checkTarget) {
+    commands.push({ command: `node --check ${checkTarget}`, source: "detected ESM helper scripts" });
+  }
+  return uniqueCommands(commands).slice(0, 30);
+}
+
+async function readPackageScriptCommands(repoRoot, relativePath) {
+  const content = await readTextFileIfSmall(join(repoRoot, ...relativePath.split("/")));
+  if (!content) return [];
+  try {
+    const parsed = JSON.parse(content);
+    return Object.entries(parsed.scripts || {}).map(([name, script]) => ({
+      command: `npm run ${name}`,
+      source: relativePath,
+      detail: String(script || ""),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function readMakefileCommands(repoRoot, relativePath) {
+  const content = await readTextFileIfSmall(join(repoRoot, ...relativePath.split("/")));
+  if (!content) return [];
+  return content
+    .split(/\r?\n/)
+    .map((line) => line.match(/^([A-Za-z0-9_.-]+):(?:\s|$)/))
+    .filter(Boolean)
+    .map((match) => ({ command: `make ${match[1]}`, source: relativePath }));
+}
+
+function uniqueCommands(commands) {
+  const seen = new Set();
+  const result = [];
+  for (const command of commands) {
+    if (!command.command || seen.has(command.command)) continue;
+    seen.add(command.command);
+    result.push(command);
+  }
+  return result;
+}
+
+function collectFrameworkSignals(files) {
+  const signals = [];
+  if (files.some((file) => file.endsWith(".mjs") || file.endsWith(".cjs"))) signals.push("Node.js CLI / ESM helper scripts");
+  if (files.some((file) => /^plugins\/[^/]+\/\.codex-plugin\/plugin\.json$/.test(file))) signals.push("Codex plugin manifest");
+  if (files.some((file) => /^plugins\/[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(file))) signals.push("Codex skills");
+  if (files.some((file) => /^commands\/[^/]+\.md$/.test(file))) signals.push("Claude Code slash commands");
+  if (files.some((file) => file.includes("/hooks/") || file.startsWith("hooks/"))) signals.push("Codex/Claude hook integration");
+  if (files.some((file) => file.endsWith("redaction-rules.json"))) signals.push("Redaction and privacy rules");
+  if (files.some((file) => file === "docker-compose.yml" || file.endsWith("/Dockerfile"))) signals.push("Docker support");
+  if (files.some((file) => file.startsWith("qa/"))) signals.push("QA and recall evaluation harness");
+  return signals;
+}
+
+function collectRepositorySurfaces(files) {
+  return {
+    codexSkills: files.filter((file) => /^plugins\/[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(file)).slice(0, 40),
+    claudeCommands: files.filter((file) => /^commands\/[^/]+\.md$/.test(file)).slice(0, 40),
+    pluginScripts: files.filter((file) => /^plugins\/[^/]+\/scripts\/[^/]+\.(mjs|js|ts)$/.test(file)).slice(0, 40),
+    hooks: files.filter((file) => file.includes("/hooks/") || file.startsWith("hooks/")).slice(0, 40),
+    templates: files.filter((file) => file.includes("/templates/")).slice(0, 40),
+  };
+}
+
+function collectResearchConfigFiles(files) {
+  const configPatterns = [
+    /^package\.json$/,
+    /^pyproject\.toml$/,
+    /^go\.mod$/,
+    /^Cargo\.toml$/,
+    /^docker-compose\.ya?ml$/,
+    /^Dockerfile$/,
+    /(^|\/)\.codex-plugin\/plugin\.json$/,
+    /(^|\/)config-snippets\/.+/,
+    /(^|\/)redaction-rules\.json$/,
+    /(^|\/)hooks\.json$/,
+  ];
+  return files.filter((file) => configPatterns.some((pattern) => pattern.test(file))).slice(0, 60);
+}
+
+function buildCodebaseResearchFollowups({ git, allFiles, scannedFiles, commands, tests, frameworkSignals }) {
+  const followups = [];
+  if (!git.available) followups.push(`Git metadata unavailable: ${git.issue}`);
+  if (allFiles.length > scannedFiles.length) {
+    followups.push(`Codebase scan truncated at ${CODEBASE_SCAN_FILE_LIMIT} files; refresh with a narrower project root if needed.`);
+  }
+  if (commands.length === 0) followups.push("No runnable commands were detected automatically; add manual build/test commands to the research notes.");
+  if (tests.fileCount === 0) followups.push("No test files were detected by naming convention.");
+  if (frameworkSignals.length === 0) followups.push("No framework signals were detected; add manual architecture notes for this project.");
+  if (git.status.length > 0) followups.push("Working tree had local changes during scan; refresh after the branch is clean for a stable baseline.");
+  return followups;
+}
+
+function renderCodebaseResearchMarkdown(research) {
+  return `---
+type: codebase-research
+date: ${research.generatedAt}
+schema: ${research.schema}
+source_repo: ${research.git.remoteUrl || research.projectRoot}
+last_scanned_commit: ${research.lastScannedCommit || "unknown"}
+status: active
+managed_by: mnemo-vault
+---
+
+# Codebase Deep Research
+
+> ${CODEBASE_RESEARCH_MARKER}. Refresh with \`codebase-research\`; manual edits in this generated file may be replaced.
+
+## Executive Summary
+
+- Project: ${research.summary.name || basename(research.projectRoot)}
+- Repository: ${research.projectRoot}
+- Branch: ${research.git.branch || "unknown"}
+- Commit: ${research.git.shortHead || research.lastScannedCommit || "unknown"}
+- Files scanned: ${research.source.scannedFileCount} / ${research.source.fileCount}${research.source.truncated ? " (truncated)" : ""}
+- Primary readme: ${research.summary.primaryReadme || "not detected"}
+
+${research.summary.intro || "No README summary was detected."}
+
+## Architecture Map
+
+${renderMarkdownTable(
+  ["Path", "Files", "Purpose", "Examples"],
+  research.directories.map((entry) => [
+    entry.path,
+    String(entry.fileCount),
+    entry.purpose,
+    entry.examples.map((file) => `\`${file}\``).join("<br>"),
+  ])
+)}
+
+## Repository Surfaces
+
+- Codex skills: ${research.repositorySurfaces.codexSkills.length}
+- Claude commands: ${research.repositorySurfaces.claudeCommands.length}
+- Plugin scripts: ${research.repositorySurfaces.pluginScripts.length}
+- Hooks: ${research.repositorySurfaces.hooks.length}
+- Templates: ${research.repositorySurfaces.templates.length}
+
+## Entrypoints
+
+${renderObjectList(research.entrypoints, (entry) => `- \`${entry.path}\` - ${entry.role}`)}
+
+## Commands
+
+${renderObjectList(research.commands, (entry) => `- \`${entry.command}\`${entry.source ? ` (${entry.source})` : ""}${entry.detail ? ` - ${entry.detail}` : ""}`)}
+
+## Tests
+
+- Detected test/eval files: ${research.tests.fileCount}
+
+${renderObjectList(research.tests.suggestedSuites, (entry) => `- \`${entry.command}\` - ${entry.reason}`)}
+
+## Languages
+
+${renderMarkdownTable(
+  ["Language", "Files"],
+  research.languages.map((entry) => [entry.language, String(entry.count)])
+)}
+
+## Framework And Integration Signals
+
+${renderStringList(research.frameworkSignals)}
+
+## Important Config Files
+
+${renderStringList(research.configFiles.map((file) => `\`${file}\``))}
+
+## Agent Research Notes
+
+${research.agentResearchNotes || "No manual agent research notes were supplied for this refresh."}
+
+## Risks And Follow-Ups
+
+${renderStringList(research.risksAndFollowups)}
+
+## Machine Index
+
+- JSON index: \`${research.artifacts.jsonPath}\`
+- Schema: \`${research.schema}\`
+- Last scanned commit: \`${research.lastScannedCommit || "unknown"}\`
+- Redacted values: ${research.redaction.redactedCount}
+`;
+}
+
+function renderMarkdownTable(headers, rows) {
+  if (rows.length === 0) return "- None detected";
+  const headerLine = `| ${headers.join(" | ")} |`;
+  const separator = `| ${headers.map(() => ":---").join(" | ")} |`;
+  const rowLines = rows.map((row) => `| ${row.map((cell) => String(cell || "").replace(/\n/g, "<br>").replace(/\|/g, "\\|")).join(" | ")} |`);
+  return [headerLine, separator, ...rowLines].join("\n");
+}
+
+function renderObjectList(items, renderItem) {
+  if (!items || items.length === 0) return "- None detected";
+  return items.map(renderItem).join("\n");
+}
+
+function renderStringList(items) {
+  if (!items || items.length === 0) return "- None detected";
+  return items.map((item) => `- ${item}`).join("\n");
+}
+
+async function assertManagedCodebaseResearchTarget(targetPath) {
+  if (!(await pathExists(targetPath))) return;
+  const existing = await readFile(targetPath, "utf8");
+  if (!existing.includes(CODEBASE_RESEARCH_MARKER) && !existing.includes("type: codebase-research")) {
+    throw new Error("codebase research target already exists but is not managed by mnemo-vault");
+  }
+}
+
+async function writeManagedTextFile(targetPath, body) {
+  await mkdir(dirname(targetPath), { recursive: true });
+  await writeFile(targetPath, body, "utf8");
+}
+
+async function ensureCodebaseResearchManagedArtifacts(vault, artifacts) {
+  const setupState = vault.setupState;
+  const existing = new Set((setupState.managedArtifacts || []).map((entry) => entry.relativePath));
+  const additions = artifacts
+    .filter((entry) => !existing.has(entry.relativePath))
+    .map((entry) => ({
+      relativePath: entry.relativePath,
+      kind: entry.kind,
+      planned: true,
+      applied: true,
+      label: "codebase-research",
+    }));
+  if (additions.length === 0) return false;
+  setupState.managedArtifacts = [...(setupState.managedArtifacts || []), ...additions];
+  setupState.updatedAt = nowIso();
+  await writeJsonAtomic(join(vault.vaultPath, ".mnemo-vault", "setup-state.json"), setupState);
+  return true;
+}
+
+function redactJsonValue(redactor, value) {
+  if (typeof value === "string") return redactor.apply(value);
+  if (Array.isArray(value)) return value.map((item) => redactJsonValue(redactor, item));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, redactJsonValue(redactor, nested)]));
+  }
+  return value;
 }
 
 // ---------------------------------------------------------------------------

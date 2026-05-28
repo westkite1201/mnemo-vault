@@ -116,6 +116,12 @@ PR을 만들거나 ship/merge/deploy 하기 직전에 체크포인트를 남길 
 /mnemo-vault:pr-checkpoint
 ```
 
+코드베이스 아키텍처와 주요 진입점에 대한 깊은 리서치 문서를 갱신할 때:
+
+```text
+/mnemo-vault:codebase-research
+```
+
 vault 연결과 기본 상태를 점검할 때:
 
 ```text
@@ -155,7 +161,9 @@ What did we decide last time about the vault layout?
 Save this architecture decision now.
 Save this session to the Obsidian vault.
 Save a PR checkpoint before creating the pull request.
+Refresh the codebase deep research.
 $mnemo-vault-recall vault layout
+$mnemo-vault-codebase-research
 $mnemo-vault-decision-capture
 $mnemo-vault-session-save
 $mnemo-vault-pr-checkpoint
@@ -179,6 +187,12 @@ PR 생성 전 변경사항, 테스트, 남은 리스크를 남겨야 하는 경�
 
 ```text
 /mnemo-vault:pr-checkpoint
+```
+
+큰 구조 변경 전후로 코드베이스 지도를 최신화하고 싶은 경우:
+
+```text
+/mnemo-vault:codebase-research
 ```
 
 예전에 왜 그렇게 결정했는지 기억이 안 나는 경우:

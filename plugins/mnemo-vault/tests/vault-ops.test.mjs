@@ -91,6 +91,40 @@ async function makeProjectRepo() {
   };
 }
 
+async function makeResearchProjectRepo() {
+  const root = await mkdtemp(join(tmpdir(), "omob-codebase-research-test-"));
+  const run = (args) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  spawnSync("git", ["-C", root, "-c", "init.defaultBranch=main", "init"], { encoding: "utf8" });
+  run(["config", "user.email", "test@example.com"]);
+  run(["config", "user.name", "Test User"]);
+  await mkdir(join(root, "src"), { recursive: true });
+  await mkdir(join(root, "tests"), { recursive: true });
+  await writeFile(join(root, "README.md"), "# Demo Research\n\nPersistent memory plugin for tests.\n", "utf8");
+  await writeFile(
+    join(root, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "demo-research",
+        scripts: {
+          test: "node --test tests/*.test.mjs",
+          lint: "node --check src/index.mjs",
+        },
+      },
+      null,
+      2
+    )}\n`,
+    "utf8"
+  );
+  await writeFile(join(root, "src", "index.mjs"), "export const value = 1;\n", "utf8");
+  await writeFile(join(root, "tests", "index.test.mjs"), "import test from 'node:test';\n", "utf8");
+  run(["add", "."]);
+  run(["commit", "-m", "init"]);
+  return {
+    root,
+    cleanup: async () => rm(root, { recursive: true, force: true }),
+  };
+}
+
 test("recall returns relevant excerpts from managed markdown files", async () => {
   const fixture = await makeFixture();
   try {
@@ -207,6 +241,47 @@ test("pr-checkpoint exits nonzero when no managed vault is resolved", async () =
     assert.notEqual(output.status, "ok");
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("codebase-research writes a refreshable markdown guide and JSON index", async () => {
+  const fixture = await makeFixture();
+  const project = await makeResearchProjectRepo();
+  try {
+    const run = runVaultOps(fixture.vaultPath, [
+      "codebase-research",
+      "--project-root",
+      project.root,
+      "--detail",
+      "Manual architecture note: source lives in src and tests live in tests.",
+    ]);
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.action, "codebase-research");
+    assert.equal(run.output.schema, "mnemo-vault/codebase-research/v1");
+    assert.equal(run.output.markdownPath, "Demo_Project/Project_context/codebase-deep-research.md");
+    assert.equal(run.output.jsonPath, ".mnemo-vault/codebase-research.json");
+
+    const research = JSON.parse(await readFile(join(fixture.vaultPath, ".mnemo-vault", "codebase-research.json"), "utf8"));
+    assert.equal(research.summary.name, "demo-research");
+    assert.equal(research.artifacts.markdownPath, "Demo_Project/Project_context/codebase-deep-research.md");
+    assert.equal(research.artifacts.jsonPath, ".mnemo-vault/codebase-research.json");
+    assert.equal(research.lastScannedCommit.length, 40);
+    assert.ok(research.commands.some((entry) => entry.command === "npm run test"));
+    assert.ok(research.tests.files.includes("tests/index.test.mjs"));
+    assert.match(research.agentResearchNotes, /Manual architecture note/);
+
+    const markdown = await readFile(join(fixture.vaultPath, "Demo_Project", "Project_context", "codebase-deep-research.md"), "utf8");
+    assert.match(markdown, /type: codebase-research/);
+    assert.match(markdown, /Managed by mnemo-vault codebase-research/);
+    assert.match(markdown, /npm run test/);
+    assert.match(markdown, /Manual architecture note/);
+
+    const setupState = JSON.parse(await readFile(join(fixture.vaultPath, ".mnemo-vault", "setup-state.json"), "utf8"));
+    assert.ok(setupState.managedArtifacts.some((entry) => entry.relativePath === ".mnemo-vault/codebase-research.json"));
+    assert.ok(setupState.managedArtifacts.some((entry) => entry.relativePath === "Demo_Project/Project_context/codebase-deep-research.md"));
+  } finally {
+    await project.cleanup();
+    await fixture.cleanup();
   }
 });
 
