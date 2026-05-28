@@ -1,12 +1,13 @@
 ---
 name: mnemo-vault-session-save
-description: Use this skill when the user explicitly wants to save, record, or summarize the current session into the Obsidian vault.
+description: Use this skill when the user explicitly wants to save, record, or summarize the current session into the Obsidian vault, or when a high-signal durable decision should be captured before context is lost.
 ---
 
 # Mnemo Vault Session Save
 
 Use this skill when the user explicitly wants to save, record, or summarize the
-current session into the Obsidian vault.
+current session into the Obsidian vault. Also use it proactively when a
+high-signal durable decision should be captured before context is lost.
 
 ## Contract
 
@@ -22,6 +23,9 @@ current session into the Obsidian vault.
   redaction rules before writing. Report `redacted_count` even when it is 0.
 - If the resolver fails or setup is incomplete, surface the helper guidance and
   direct the user back to the `mnemo-vault setup` skill.
+- Proactive decision capture must be selective: save architecture, data model,
+  API, deployment, security, product, or workflow decisions, not tiny
+  implementation details.
 
 ## Helper
 
@@ -54,6 +58,7 @@ Optional repeated flags:
    - `의사결정`
    - `트러블슈팅`
    - `회의록`
+   For proactive decision capture, use `의사결정` and `--type decision`.
 3. Run the helper. If related documents are discovered in the vault, pass them as `--related-doc` flags.
 4. Tell the user where the note was written, whether git commit was skipped
    or completed, and how many redactions were applied.

@@ -7,7 +7,8 @@ description: >
   be retrieved later by recall and provides enough context to resume work without
   reconstruction.
   Triggers: 기록해, 저장해, save session, 세션 저장, 작업 기록, 이 작업 기록, save this,
-  record this, 기록, 저장, 로그, log, document this, 회의록 작성, 정리해줘
+  record this, 기록, 저장, 로그, log, document this, 회의록 작성, 정리해줘,
+  중요한 결정, 의사결정 저장, decision capture
 version: 0.4.1
 allowed-tools:
   - Bash
@@ -40,8 +41,13 @@ These are the parts that go missing when context resets. Capture them now or los
 
 Activate when:
 - The user explicitly asks to save/record the session
+- A high-signal durable decision is made and should be captured before context is lost
 - The Stop hook prompts and the user agrees
 - The user types `session-save skip` → exit silently, do nothing
+
+Use proactive decision capture selectively. Save architecture, data model, API,
+deployment, security, product, or team workflow decisions. Do not save tiny
+implementation details, naming choices, or temporary debugging moves.
 
 ## Steps
 

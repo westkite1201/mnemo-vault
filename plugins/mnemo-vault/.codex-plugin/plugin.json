@@ -27,7 +27,9 @@
     "category": "Productivity",
     "capabilities": [
       "Guided Obsidian vault setup",
-      "Official Codex hooks integration"
+      "Official Codex hooks integration",
+      "Immediate durable decision capture",
+      "PR and ship boundary checkpoints"
     ],
     "websiteURL": "https://github.com/westkite1201/mnemo-vault",
     "privacyPolicyURL": "https://github.com/westkite1201/mnemo-vault",
