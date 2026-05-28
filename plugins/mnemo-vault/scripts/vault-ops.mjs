@@ -31,7 +31,7 @@ main().catch((error) => {
 
 async function main() {
   const action = args.action;
-  if (!["recall", "session-save", "vault"].includes(action)) {
+  if (!["recall", "session-save", "pr-checkpoint", "vault"].includes(action)) {
     throw new Error(`unknown action: ${action || ""}`);
   }
 
@@ -46,6 +46,13 @@ async function main() {
     const result = await sessionSave();
     printJson(result);
     process.exit(result.status === "failed" ? 1 : 0);
+    return;
+  }
+
+  if (action === "pr-checkpoint") {
+    const result = await prCheckpoint();
+    printJson(result);
+    process.exit(result.status === "ok" ? 0 : 1);
     return;
   }
 
@@ -78,6 +85,10 @@ function parseArgs(argv) {
     tags: [],
     relatedDocs: [],
     services: [],
+    checks: [],
+    prUrl: "",
+    baseBranch: "",
+    headBranch: "",
     mode: "grep",
     projectRoot: "",
     includeEvidence: true,
@@ -106,6 +117,10 @@ function parseArgs(argv) {
     else if (arg === "--tag") parsed.tags.push(argv[++index] || "");
     else if (arg === "--related-doc") parsed.relatedDocs.push(argv[++index] || "");
     else if (arg === "--service") parsed.services.push(argv[++index] || "");
+    else if (arg === "--check") parsed.checks.push(argv[++index] || "");
+    else if (arg === "--pr-url") parsed.prUrl = argv[++index] || "";
+    else if (arg === "--base") parsed.baseBranch = argv[++index] || "";
+    else if (arg === "--head") parsed.headBranch = argv[++index] || "";
     else if (arg === "--mode") parsed.mode = argv[++index] || "grep";
     else if (arg === "--project-root") parsed.projectRoot = argv[++index] || "";
     else if (arg === "--no-evidence") parsed.includeEvidence = false;
@@ -269,6 +284,93 @@ async function sessionSave() {
     action: "session-save",
     topic: noteInput.topic,
     type: noteType,
+    relatedDocs: noteInput.relatedDocs,
+    redaction: redactionSummary,
+    evidence: {
+      gitAvailable: evidence.gitAvailable,
+      diffTruncated: evidence.diffTruncated,
+    },
+    relativePath: reserved.relativePath,
+    git,
+  };
+}
+
+async function prCheckpoint() {
+  const vault = await resolveManagedVault();
+  if (!vault.ok) return vault;
+
+  const metadata = collectPrMetadata(args.projectRoot, {
+    title: args.title || args.topic,
+    prUrl: args.prUrl,
+    baseBranch: args.baseBranch,
+    headBranch: args.headBranch,
+    checks: uniqueValues(args.checks),
+  });
+  const rawDetails = await resolveTextInput(args.detail, args.detailFile);
+  const topic = String(args.topic || `PR: ${metadata.title || metadata.headBranch || "checkpoint"}`).trim();
+  const categoryName = "세션기록";
+  const noteType = "pr-checkpoint";
+  const checkpointTags = uniqueValues(["pr", "checkpoint", ...args.tags]);
+  const checkpointFiles = uniqueValues([...args.files, ...metadata.changedFiles]);
+  const relatedDocs = uniqueValues([
+    ...args.relatedDocs,
+    ...(await searchRelatedDocs(vault.vaultPath, topic, checkpointTags)),
+  ]);
+  const evidence = args.includeEvidence ? collectProjectEvidence(args.projectRoot) : emptyEvidence();
+  const redactor = await loadRedactor();
+  const noteInput = redactSessionInput(redactor, {
+    title: topic,
+    topic,
+    category: categoryName,
+    type: noteType,
+    details: renderPrCheckpointDetails(metadata, rawDetails),
+    decisions: uniqueValues([
+      ...args.decisions,
+      "PR checkpoint saved before pull request, merge, or deploy boundary.",
+    ]),
+    nextSteps: args.nextSteps,
+    files: checkpointFiles,
+    participants: uniqueValues(args.participants),
+    tags: checkpointTags,
+    services: uniqueValues(args.services),
+    relatedDocs,
+    evidence,
+  });
+  const redactionSummary = redactor.summary();
+  const preExistingGit = inspectGitRepository(vault.vaultPath);
+  const reserved = await reserveDatedMarkdownTarget(
+    vault.vaultPath,
+    `작업기록/${categoryName}`,
+    noteInput.topic,
+    extractStatusPaths(preExistingGit.status)
+  );
+  await writeReservedMarkdownTarget(reserved, renderSessionNote({ ...noteInput, redaction: redactionSummary }));
+  const git =
+    preExistingGit.isGitRepo && preExistingGit.status.length > 0
+      ? {
+          attempted: false,
+          committed: false,
+          reason: `skipped commit because pre-existing git changes make pr-checkpoint ambiguous: ${preExistingGit.status.join(", ")}`,
+        }
+      : await maybeCommitPaths(vault.vaultPath, [reserved.relativePath], args.commitMessage || `docs: PR checkpoint - ${noteInput.topic}`);
+
+  return {
+    status: "ok",
+    action: "pr-checkpoint",
+    topic: noteInput.topic,
+    type: noteType,
+    checkpoint: {
+      title: metadata.title,
+      prUrl: metadata.prUrl,
+      baseBranch: metadata.baseBranch,
+      headBranch: metadata.headBranch,
+      baseRef: metadata.baseRef,
+      repoRoot: metadata.repoRoot,
+      gitAvailable: metadata.gitAvailable,
+      commitCount: metadata.commits.length,
+      changedFileCount: metadata.changedFiles.length,
+      checks: metadata.checks,
+    },
     relatedDocs: noteInput.relatedDocs,
     redaction: redactionSummary,
     evidence: {
@@ -964,6 +1066,150 @@ function redactEvidence(redactor, evidence) {
     recentCommits: evidence.recentCommits.map((line) => redactor.apply(line)),
     diffExcerpt: redactor.apply(evidence.diffExcerpt),
   };
+}
+
+function collectPrMetadata(projectRoot, options = {}) {
+  const root = resolve(projectRoot || process.cwd());
+  const checks = uniqueValues(options.checks || []);
+  if (!commandExists("git")) {
+    return emptyPrMetadata(root, options, checks, "git command not available");
+  }
+
+  const repoCheck = run("git", ["-C", root, "rev-parse", "--show-toplevel"]);
+  if (repoCheck.status !== 0) {
+    return emptyPrMetadata(root, options, checks, "project root is not a git repository");
+  }
+
+  const repoRoot = repoCheck.stdout.trim() || root;
+  const headBranch =
+    String(options.headBranch || "").trim() ||
+    run("git", ["-C", repoRoot, "branch", "--show-current"]).stdout.trim() ||
+    run("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"]).stdout.trim();
+  const baseBranch = String(options.baseBranch || "").trim() || inferDefaultBaseBranch(repoRoot);
+  const baseRef = resolveBaseRef(repoRoot, baseBranch);
+  const title = String(options.title || "").trim() || headBranch || "PR checkpoint";
+  const prUrl = String(options.prUrl || "").trim();
+  const remoteUrl = run("git", ["-C", repoRoot, "remote", "get-url", "origin"]).stdout.trim();
+  const upstream = run("git", ["-C", repoRoot, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).stdout.trim();
+  const commits = baseRef
+    ? run("git", ["-C", repoRoot, "log", "--oneline", `${baseRef}...HEAD`]).stdout.trim().split("\n").filter(Boolean)
+    : run("git", ["-C", repoRoot, "log", "--since=1 hour ago", "--oneline"]).stdout.trim().split("\n").filter(Boolean);
+  const committedChangedFiles = baseRef
+    ? run("git", ["-C", repoRoot, "diff", "--name-only", `${baseRef}...HEAD`]).stdout.trim().split("\n").filter(Boolean)
+    : [];
+  const workingTreeChangedFiles = run("git", ["-C", repoRoot, "diff", "--name-only", "HEAD"]).stdout.trim().split("\n").filter(Boolean);
+  const untrackedFiles = run("git", ["-C", repoRoot, "ls-files", "--others", "--exclude-standard"]).stdout.trim().split("\n").filter(Boolean)
+    .filter((file) => !isLocalMetadataFile(file));
+  const changedFiles = uniqueValues([...committedChangedFiles, ...workingTreeChangedFiles, ...untrackedFiles]);
+  const aheadBehind = baseRef ? parseAheadBehind(run("git", ["-C", repoRoot, "rev-list", "--left-right", "--count", `${baseRef}...HEAD`]).stdout) : null;
+
+  return {
+    gitAvailable: true,
+    issue: "",
+    repoRoot,
+    remoteUrl,
+    upstream,
+    title,
+    prUrl,
+    baseBranch,
+    baseRef,
+    headBranch,
+    commits,
+    changedFiles,
+    aheadBehind,
+    checks,
+  };
+}
+
+function isLocalMetadataFile(file) {
+  return file === ".DS_Store" ||
+    file.startsWith(".codex/") ||
+    file.startsWith(".context/") ||
+    file.startsWith(".gstack/");
+}
+
+function emptyPrMetadata(root, options, checks, issue) {
+  return {
+    gitAvailable: false,
+    issue,
+    repoRoot: root,
+    remoteUrl: "",
+    upstream: "",
+    title: String(options.title || "").trim() || "PR checkpoint",
+    prUrl: String(options.prUrl || "").trim(),
+    baseBranch: String(options.baseBranch || "").trim(),
+    baseRef: "",
+    headBranch: String(options.headBranch || "").trim(),
+    commits: [],
+    changedFiles: [],
+    aheadBehind: null,
+    checks,
+  };
+}
+
+function inferDefaultBaseBranch(repoRoot) {
+  const originHead = run("git", ["-C", repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).stdout.trim();
+  if (originHead.startsWith("origin/")) return originHead.slice("origin/".length);
+  if (gitRefExists(repoRoot, "refs/remotes/origin/master")) return "master";
+  if (gitRefExists(repoRoot, "refs/remotes/origin/main")) return "main";
+  if (gitRefExists(repoRoot, "master")) return "master";
+  if (gitRefExists(repoRoot, "main")) return "main";
+  return "";
+}
+
+function resolveBaseRef(repoRoot, baseBranch) {
+  if (!baseBranch) return "";
+  const candidates = baseBranch.startsWith("origin/") || baseBranch.startsWith("refs/")
+    ? [baseBranch]
+    : [`origin/${baseBranch}`, baseBranch];
+  return candidates.find((candidate) => gitRefExists(repoRoot, candidate)) || "";
+}
+
+function gitRefExists(repoRoot, ref) {
+  return run("git", ["-C", repoRoot, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).status === 0;
+}
+
+function parseAheadBehind(output) {
+  const [behindRaw, aheadRaw] = String(output || "").trim().split(/\s+/);
+  const behind = Number.parseInt(behindRaw, 10);
+  const ahead = Number.parseInt(aheadRaw, 10);
+  if (Number.isNaN(behind) || Number.isNaN(ahead)) return null;
+  return { behind, ahead };
+}
+
+function renderPrCheckpointDetails(metadata, extraDetails) {
+  const lines = [
+    "PR checkpoint captured before pull request, merge, or deploy boundary.",
+    "",
+    "### PR Boundary",
+    `- title: ${metadata.title || "unspecified"}`,
+    `- repository: ${metadata.repoRoot || "unknown"}`,
+    `- remote: ${metadata.remoteUrl || "unknown"}`,
+    `- base: ${metadata.baseRef || metadata.baseBranch || "unknown"}`,
+    `- head: ${metadata.headBranch || "unknown"}`,
+  ];
+
+  if (metadata.prUrl) lines.push(`- pr_url: ${metadata.prUrl}`);
+  if (metadata.upstream) lines.push(`- upstream: ${metadata.upstream}`);
+  if (metadata.aheadBehind) {
+    lines.push(`- ahead_behind: ahead ${metadata.aheadBehind.ahead}, behind ${metadata.aheadBehind.behind}`);
+  }
+  if (metadata.issue) lines.push(`- git_issue: ${metadata.issue}`);
+
+  lines.push("", "### Checks");
+  lines.push(metadata.checks.length > 0 ? metadata.checks.map((check) => `- ${check}`).join("\n") : "- Not recorded");
+
+  lines.push("", "### Commits Since Base");
+  lines.push(metadata.commits.length > 0 ? metadata.commits.map((commit) => `- ${commit}`).join("\n") : "- None detected");
+
+  lines.push("", "### Changed Files Since Base");
+  lines.push(metadata.changedFiles.length > 0 ? metadata.changedFiles.map((file) => `- \`${file}\``).join("\n") : "- None detected");
+
+  if (String(extraDetails || "").trim()) {
+    lines.push("", "### Operator Notes", String(extraDetails).trim());
+  }
+
+  return lines.join("\n");
 }
 
 function collectProjectEvidence(projectRoot) {

@@ -98,10 +98,22 @@ setup-state, 얕은 코드베이스 개요를 자동 생성합니다. 생성되�
 /mnemo-vault:recall <검색어>
 ```
 
+중요한 의사결정이 생겼고 바로 남기고 싶을 때:
+
+```text
+/mnemo-vault:decision
+```
+
 현재 작업 내용을 vault에 기록할 때:
 
 ```text
 /mnemo-vault:session-save
+```
+
+PR을 만들거나 ship/merge/deploy 하기 직전에 체크포인트를 남길 때:
+
+```text
+/mnemo-vault:pr-checkpoint
 ```
 
 vault 연결과 기본 상태를 점검할 때:
@@ -140,9 +152,13 @@ Set up an Obsidian vault for this project.
 
 ```text
 What did we decide last time about the vault layout?
+Save this architecture decision now.
 Save this session to the Obsidian vault.
+Save a PR checkpoint before creating the pull request.
 $mnemo-vault-recall vault layout
+$mnemo-vault-decision-capture
 $mnemo-vault-session-save
+$mnemo-vault-pr-checkpoint
 ```
 
 ## 5. 언제 뭘 써야 하나
@@ -159,10 +175,22 @@ $mnemo-vault-session-save
 /mnemo-vault:session-save
 ```
 
+PR 생성 전 변경사항, 테스트, 남은 리스크를 남겨야 하는 경우:
+
+```text
+/mnemo-vault:pr-checkpoint
+```
+
 예전에 왜 그렇게 결정했는지 기억이 안 나는 경우:
 
 ```text
 /mnemo-vault:recall 인증 토큰 결정
+```
+
+중요한 결정을 대화 중 바로 저장하고 싶은 경우:
+
+```text
+/mnemo-vault:decision
 ```
 
 설정이 제대로 연결됐는지 확인하고 싶은 경우:

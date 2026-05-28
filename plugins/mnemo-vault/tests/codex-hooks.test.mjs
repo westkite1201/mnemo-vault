@@ -151,7 +151,7 @@ test("Node hook runner returns noop without a vault and context with a project-l
       cwd: fixture.root,
       input: JSON.stringify({ cwd: join(fixture.root, "unconfigured") }),
       encoding: "utf8",
-      env: { ...process.env, OBSIDIAN_VAULT: "" },
+      env: { ...process.env, HOME: fixture.root, OBSIDIAN_VAULT: "" },
     });
     assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
     assert.deepEqual(JSON.parse(hookRun.stdout), { continue: true });
@@ -160,7 +160,7 @@ test("Node hook runner returns noop without a vault and context with a project-l
       cwd: repoSubdir,
       input: JSON.stringify({ cwd: repoSubdir }),
       encoding: "utf8",
-      env: { ...process.env, OBSIDIAN_VAULT: "" },
+      env: { ...process.env, HOME: fixture.root, OBSIDIAN_VAULT: "" },
     });
     assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
     const sessionStart = JSON.parse(hookRun.stdout);
@@ -177,7 +177,7 @@ test("Node hook runner returns noop without a vault and context with a project-l
       input: JSON.stringify({ cwd: repoSubdir }),
       encoding: "utf8",
       shell: true,
-      env: { ...process.env, OBSIDIAN_VAULT: "" },
+      env: { ...process.env, HOME: fixture.root, OBSIDIAN_VAULT: "" },
     });
     assert.equal(hookRun.status, 0, hookRun.stderr || hookRun.stdout);
     assert.match(JSON.parse(hookRun.stdout).hookSpecificOutput.additionalContext, /project="Demo Project"/);

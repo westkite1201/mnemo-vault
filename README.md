@@ -157,7 +157,9 @@ The original v0.1 6-round interview is deprecated but preserved as an edge-case 
 | :--- | :--- | :--- |
 | **Initialize** | Auto-analyze project identity → tailored project folder inside one vault | `setup` (auto-analysis + vault-architect) |
 | **Work** | Recall past decisions / failures / risks via ranked local search | `recall` (3-stage hybrid) |
+| **Decide** | Capture durable decisions immediately while rationale is fresh | `decision` / decision-capture skill |
 | **Document** | On session end, capture git diff + decisions + failures + risks | `session-save` (evidence-backed + auto-redaction) |
+| **Checkpoint** | Before PR/ship/merge/deploy, capture branch metadata + tests + risks | `pr-checkpoint` |
 | **Verify** | Quantify recall quality and memory-system health | `eval`, `health` |
 | **Maintain** | Auto-clean duplicates / broken links / stale notes | `hygiene` |
 | **Evolve** | Reorganize folder structure as the project grows | `refactor` |
@@ -166,12 +168,14 @@ The original v0.1 6-round interview is deprecated but preserved as an edge-case 
 
 ## 💻 Commands
 
-10 commands cover the full memory lifecycle.
+12 commands cover the full memory lifecycle.
 
 | Command | Role | Description |
 | :--- | :--- | :--- |
 | `/mnemo-vault:setup` | **Bootstrap** | Auto-analysis + vault-architect to build a tailored vault |
+| `/mnemo-vault:decision` | **Decide** | Save an important architecture/product/API/security decision immediately |
 | `/mnemo-vault:session-save` | **Record** | Capture git diff + decisions + failures + risks + auto-redaction |
+| `/mnemo-vault:pr-checkpoint` | **Checkpoint** | Required PR/ship boundary note with branch metadata, checks, risks, and redaction |
 | `/mnemo-vault:recall <query>` | **Retrieve** | 3-stage hybrid (grep + catalog + local ranking) |
 | `/mnemo-vault:eval` | **Evaluate (v0.3)** | precision/recall/MRR with 30 gold queries |
 | `/mnemo-vault:health` | **Diagnose (v0.3)** | 9-point health check + safe auto-fix |

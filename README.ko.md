@@ -159,7 +159,9 @@ $mnemo-vault-recall vault layout 결정
 | :--- | :--- | :--- |
 | **초기화** | 자동 분석으로 프로젝트 정체성 파악 → 한 볼트 안 프로젝트 폴더 생성 | `setup` (auto-analysis + vault-architect) |
 | **작업** | 코딩 중 과거 의사결정/실패/리스크를 ranked 로컬 검색으로 회상 | `recall` (3-stage hybrid) |
+| **결정** | 중요한 결정은 근거가 생생할 때 즉시 캡처 | `decision` / decision-capture skill |
 | **기록** | 세션 종료 시 git diff + 의사결정 + 실패 + 리스크 자동 캡처 | `session-save` (evidence-backed + auto-redaction) |
+| **체크포인트** | PR/ship/merge/deploy 직전 브랜치 메타데이터 + 테스트 + 리스크 캡처 | `pr-checkpoint` |
 | **검증** | 회상 품질, 메모리 시스템 건강도 정량 측정 | `eval`, `health` |
 | **위생** | 중복 / 깨진 링크 / stale 노트 자동 정리 | `hygiene` |
 | **진화** | 프로젝트 성장에 맞춰 폴더 구조 재편성 | `refactor` |
@@ -168,12 +170,14 @@ $mnemo-vault-recall vault layout 결정
 
 ## 💻 명령어
 
-전체 명령 10개로 메모리 라이프사이클을 커버합니다.
+전체 명령 12개로 메모리 라이프사이클을 커버합니다.
 
 | 명령어 | 역할 | 설명 |
 | :--- | :--- | :--- |
 | `/mnemo-vault:setup` | **초기화** | 자동 분석 + vault-architect로 `Projects/<project>/` 생성 |
+| `/mnemo-vault:decision` | **결정** | 중요한 아키텍처/제품/API/보안 결정을 즉시 저장 |
 | `/mnemo-vault:session-save` | **기록** | git diff + 의사결정 + 실패 + 리스크 + auto-redaction까지 캡처 |
+| `/mnemo-vault:pr-checkpoint` | **체크포인트** | PR/ship 경계에서 브랜치 메타데이터, 체크 결과, 리스크를 필수 기록 |
 | `/mnemo-vault:recall <검색어>` | **회상** | 3-stage 하이브리드 (grep + catalog + local ranking) |
 | `/mnemo-vault:eval` | **평가 (v0.3)** | 30개 gold queries로 precision/recall/MRR 측정 |
 | `/mnemo-vault:health` | **진단 (v0.3)** | 9개 항목 자동 점검 + safe auto-fix |

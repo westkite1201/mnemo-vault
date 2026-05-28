@@ -71,6 +71,26 @@ function runVaultOps(vaultPath, args, extraEnv = {}) {
   };
 }
 
+async function makeProjectRepo() {
+  const root = await mkdtemp(join(tmpdir(), "omob-pr-project-test-"));
+  const run = (args) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  spawnSync("git", ["-C", root, "-c", "init.defaultBranch=main", "init"], { encoding: "utf8" });
+  run(["config", "user.email", "test@example.com"]);
+  run(["config", "user.name", "Test User"]);
+  await writeFile(join(root, "README.md"), "# Demo\n", "utf8");
+  run(["add", "README.md"]);
+  run(["commit", "-m", "init"]);
+  run(["checkout", "-b", "feature/pr-checkpoint"]);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "src", "index.js"), "export const value = 1;\n", "utf8");
+  run(["add", "src/index.js"]);
+  run(["commit", "-m", "add feature"]);
+  return {
+    root,
+    cleanup: async () => rm(root, { recursive: true, force: true }),
+  };
+}
+
 test("recall returns relevant excerpts from managed markdown files", async () => {
   const fixture = await makeFixture();
   try {
@@ -110,6 +130,83 @@ test("session-save creates a collision-suffixed note and skips commit when unrel
     assert.match(run.output.git.reason, /pre-existing git changes make session-save ambiguous/);
   } finally {
     await fixture.cleanup();
+  }
+});
+
+test("pr-checkpoint writes a PR boundary note with branch metadata", async () => {
+  const fixture = await makeFixture();
+  const project = await makeProjectRepo();
+  try {
+    const run = runVaultOps(fixture.vaultPath, [
+      "pr-checkpoint",
+      "--title",
+      "Add release checkpoint",
+      "--project-root",
+      project.root,
+      "--check",
+      "node --test passed",
+      "--detail",
+      "Ready to open a pull request after saving memory.",
+    ]);
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.action, "pr-checkpoint");
+    assert.equal(run.output.type, "pr-checkpoint");
+    assert.equal(run.output.checkpoint.baseBranch, "main");
+    assert.equal(run.output.checkpoint.headBranch, "feature/pr-checkpoint");
+    assert.equal(run.output.checkpoint.changedFileCount, 1);
+    const note = await readFile(join(fixture.vaultPath, run.output.relativePath), "utf8");
+    assert.match(note, /^type: pr-checkpoint$/m);
+    assert.match(note, /^tags: \[pr, checkpoint\]$/m);
+    assert.match(note, /head: feature\/pr-checkpoint/);
+    assert.match(note, /base: main/);
+    assert.match(note, /node --test passed/);
+    assert.match(note, /`src\/index\.js`/);
+  } finally {
+    await project.cleanup();
+    await fixture.cleanup();
+  }
+});
+
+test("pr-checkpoint includes uncommitted files in changed file metadata", async () => {
+  const fixture = await makeFixture();
+  const project = await makeProjectRepo();
+  try {
+    await writeFile(join(project.root, "src", "uncommitted.js"), "export const pending = true;\n", "utf8");
+    await mkdir(join(project.root, ".codex"), { recursive: true });
+    await writeFile(join(project.root, ".codex", "mnemo-vault.local.json"), "{\"local\":true}\n", "utf8");
+    const run = runVaultOps(fixture.vaultPath, [
+      "pr-checkpoint",
+      "--title",
+      "Add pending checkpoint",
+      "--project-root",
+      project.root,
+      "--no-evidence",
+    ]);
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.checkpoint.changedFileCount, 2);
+    const note = await readFile(join(fixture.vaultPath, run.output.relativePath), "utf8");
+    assert.match(note, /`src\/index\.js`/);
+    assert.match(note, /`src\/uncommitted\.js`/);
+    assert.doesNotMatch(note, /\.codex/);
+  } finally {
+    await project.cleanup();
+    await fixture.cleanup();
+  }
+});
+
+test("pr-checkpoint exits nonzero when no managed vault is resolved", async () => {
+  const home = await mkdtemp(join(tmpdir(), "omob-pr-no-vault-home-"));
+  try {
+    const result = spawnSync(process.execPath, [scriptPath, "pr-checkpoint", "--title", "Missing vault"], {
+      cwd: home,
+      env: { ...process.env, HOME: home, PWD: home, OBSIDIAN_VAULT: "" },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    const output = JSON.parse(result.stdout);
+    assert.notEqual(output.status, "ok");
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });
 
@@ -447,6 +544,35 @@ test("session-save includes type field in frontmatter", async () => {
     const notePath = join(fixture.vaultPath, run.output.relativePath);
     const note = await readFile(notePath, "utf8");
     assert.match(note, /^type: session-log$/m);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("session-save can immediately capture a durable decision", async () => {
+  const fixture = await makeFixture();
+  try {
+    const run = runVaultOps(fixture.vaultPath, [
+      "session-save",
+      "--topic",
+      "Decision Capture",
+      "--detail",
+      "Decided to save important decisions immediately instead of waiting for session end.",
+      "--category",
+      "의사결정",
+      "--type",
+      "decision",
+      "--decision",
+      "Capture durable decisions as they happen.",
+      "--no-evidence",
+    ]);
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.type, "decision");
+    assert.match(run.output.relativePath, /^작업기록\/의사결정\/.*decision-capture.*\.md$/);
+    const note = await readFile(join(fixture.vaultPath, run.output.relativePath), "utf8");
+    assert.match(note, /^type: decision$/m);
+    assert.match(note, /^category: 의사결정$/m);
+    assert.match(note, /Capture durable decisions as they happen/);
   } finally {
     await fixture.cleanup();
   }
