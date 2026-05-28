@@ -170,6 +170,7 @@ export async function resolveVault(options = {}) {
   const home = options.home || homedir();
   const candidates = [];
   const issues = [];
+  const autoCreateProject = options.autoCreateProject === true;
   const cwd = resolve(expandHome(options.cwd || env.PWD || process.cwd(), home));
   const inferredProjectRelativePaths = inferProjectRelativePaths(cwd);
 
@@ -180,6 +181,8 @@ export async function resolveVault(options = {}) {
         path: env.OBSIDIAN_VAULT,
         projectRelativePath,
         optional: true,
+        autoCreateProject,
+        cwd,
       });
     }
     candidates.push({ source: "env", path: env.OBSIDIAN_VAULT });
@@ -203,6 +206,20 @@ export async function resolveVault(options = {}) {
   const userPointerPath = join(home, ".codex", "mnemo-vault.local.json");
   const userPointer = await readCodexHooksPointer(userPointerPath, "user Codex hooks pointer", issues);
   if (userPointer) {
+    if (userPointer.autoProjects === true) {
+      for (const projectRelativePath of inferredProjectRelativePaths) {
+        candidates.push({
+          source: "userCodexPointerAutoProject",
+          path: userPointer.vaultPath,
+          configPath: userPointerPath,
+          pointer: userPointer,
+          projectRelativePath,
+          optional: true,
+          autoCreateProject,
+          cwd,
+        });
+      }
+    }
     candidates.push({
       source: "userCodexPointer",
       path: userPointer.vaultPath,
@@ -231,6 +248,8 @@ export async function resolveVault(options = {}) {
         pointer: config,
         projectRelativePath,
         optional: true,
+        autoCreateProject,
+        cwd,
       });
     }
     candidates.push({
@@ -385,6 +404,12 @@ export async function resolveSetupStateForCandidate(candidatePath, candidateReal
     const projectPath = join(candidatePath, ...normalized.split("/"));
     const statePath = setupStatePath(projectPath);
     const state = await readJsonObjectIfExists(statePath, "setup-state.json", issues, true);
+    if (!state && candidate.autoCreateProject === true && !(await pathExists(statePath))) {
+      if (await pathExists(setupStatePath(candidatePath))) {
+        return { state: null, statePath, issues: [] };
+      }
+      return await bootstrapInferredProject(candidatePath, candidateRealPath, candidate, normalized);
+    }
     if (!state) return { state: null, statePath, issues };
     const located = await locateStatePaths(candidatePath, candidateRealPath, state, statePath);
     return { state, statePath, issues, ...located };
@@ -431,6 +456,132 @@ async function discoverProjectSetupStates(vaultRoot) {
     }
   }
   return states;
+}
+
+async function bootstrapInferredProject(candidatePath, candidateRealPath, candidate, projectRelativePath) {
+  const target = await validatePlannedVaultTarget(candidatePath, projectRelativePath);
+  await mkdir(target.targetPath, { recursive: true });
+  const projectRealPath = await realpath(target.targetPath);
+  if (!isInsidePath(candidateRealPath, projectRealPath)) {
+    throw new Error(`auto project target escapes vault: ${projectRelativePath}`);
+  }
+
+  const projectName = parse(target.targetPath).name || sanitizePathSegment(gitRootName(candidate.cwd || process.cwd()), "Project");
+  const serviceRoot = sanitizePathSegment(projectName, "Project");
+  const knowledgeDomains = ["Agent_memory", "Project_context"];
+  const dirs = [
+    ".mnemo-vault",
+    serviceRoot,
+    ...knowledgeDomains.map((domain) => `${serviceRoot}/${domain}`),
+    "작업기록",
+    "작업기록/세션기록",
+    "작업기록/의사결정",
+    "작업기록/트러블슈팅",
+    "작업기록/회의록",
+  ];
+  for (const relativePath of dirs) {
+    await mkdir(join(target.targetPath, ...relativePath.split("/")), { recursive: true });
+  }
+
+  const now = nowIso();
+  const overviewPath = join(target.targetPath, "프로젝트 개요.md");
+  const overview = renderAutoProjectOverview(projectName, candidate.cwd || process.cwd(), now);
+  const overviewWritten = await writeFileIfMissing(overviewPath, overview);
+  const managedArtifacts = [
+    ...dirs.map((relativePath) => ({
+      relativePath,
+      kind: "dir",
+      planned: true,
+      applied: true,
+      contentHash: null,
+      lastAppliedAt: now,
+    })),
+    {
+      relativePath: ".mnemo-vault/setup-state.json",
+      kind: "config",
+      planned: true,
+      applied: true,
+      contentHash: null,
+      lastAppliedAt: now,
+    },
+  ];
+  if (overviewWritten) {
+    managedArtifacts.push({
+      relativePath: "프로젝트 개요.md",
+      kind: "file",
+      planned: true,
+      applied: true,
+      contentHash: contentHash(overview),
+      lastAppliedAt: now,
+    });
+  }
+
+  const statePath = setupStatePath(target.targetPath);
+  const state = {
+    schema: SETUP_STATE_SCHEMA,
+    status: "complete",
+    pluginVersion: PLUGIN_VERSION,
+    createdAt: now,
+    updatedAt: now,
+    projectName,
+    vaultPath: target.targetPath,
+    vaultRealPath: projectRealPath,
+    vaultRootPath: candidatePath,
+    vaultRootRealPath: candidateRealPath,
+    projectRelativePath: target.normalized,
+    knowledgeDomains,
+    preflight: { status: "auto-created" },
+    envVar: {
+      name: "OBSIDIAN_VAULT",
+      expectedValue: candidatePath,
+      currentProcessMatches: false,
+    },
+    codexConfigPointer: { created: false },
+    git: { requested: "skip", initialized: false, committed: false, issues: [] },
+    obsidianGit: { choice: "skip", preset: "skip", installed: false, enabled: false, status: "skipped" },
+    codexHooks: { enabled: false, status: "not-installed", mode: "none", events: [] },
+    hookPreview: { enabled: false, status: "legacy-not-installed" },
+    autoProject: {
+      createdBy: "mnemo-vault-resolver",
+      source: candidate.source || "unknown",
+      cwd: candidate.cwd || "",
+    },
+    managedArtifacts,
+  };
+  await writeJsonAtomic(statePath, state);
+  return {
+    state,
+    statePath,
+    issues: [],
+    projectPath: target.targetPath,
+    projectRealPath,
+    vaultRootPath: candidatePath,
+    vaultRootRealPath: candidateRealPath,
+    projectRelativePath: target.normalized,
+  };
+}
+
+async function writeFileIfMissing(path, content) {
+  try {
+    await writeFile(path, content, { encoding: "utf8", flag: "wx" });
+    return true;
+  } catch (error) {
+    if (error && error.code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+function renderAutoProjectOverview(projectName, cwd, timestamp) {
+  return `# 프로젝트 개요
+
+이 문서는 mnemo-vault가 현재 repo를 저장 가능한 프로젝트로 자동 연결하면서 생성한 기본 개요입니다.
+
+- Project: ${projectName}
+- Source cwd: ${cwd}
+- Created: ${timestamp}
+
+자세한 코드베이스 분석은 필요할 때 \`codebase-research\`로 갱신하세요.
+`;
 }
 
 async function locateStatePaths(candidatePath, candidateRealPath, state, statePath) {

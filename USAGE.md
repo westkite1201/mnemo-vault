@@ -70,6 +70,9 @@ setup이 승인된 전역 포인터(`~/.mnemo-vault/config.json`)를 만든 뒤�
 Conductor workspace에서 같은 프로젝트를 다시 열어도 보통 setup을 반복할
 필요가 없습니다. mnemo-vault가 현재 Git remote/repo 이름을 보고
 `<Obsidian vault>/Projects/<repo-name>/`를 자동으로 찾습니다.
+저장 작업(`decision`, `session-save`, `pr-checkpoint`, `codebase-research`)은
+승인된 vault root는 있지만 해당 프로젝트의 `setup-state.json`이 없을 때
+안전하게 `Projects/<repo-name>/`를 자동 생성하고 그 안에 기록합니다.
 
 Conductor workspace가 많다면 컴퓨터마다 한 번만 user-global
 auto-project 훅을 설치할 수 있습니다.

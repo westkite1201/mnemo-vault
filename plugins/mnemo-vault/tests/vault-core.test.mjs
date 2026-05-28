@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -198,6 +198,61 @@ test("resolveVault auto-attaches current git repo from global default vault", as
     assert.equal(resolved.vaultRootRealPath, sharedVaultRealPath);
     assert.equal(resolved.vaultRealPath, projectRealPath);
     assert.equal(resolved.projectRelativePath, "Projects/mnemo-vault");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("resolveVault can auto-create inferred project when the default vault has multiple projects", async () => {
+  const fixture = await makeFixture();
+  try {
+    const sharedVault = join(fixture.root, "SecondBrain");
+    const repoRoot = join(fixture.root, "workspaces", "TrendRank");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(join(sharedVault, "Projects"), { recursive: true });
+    spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=main", "init"], { encoding: "utf8" });
+
+    const sharedVaultRealPath = await realpath(sharedVault);
+    for (const projectName of ["ExistingOne", "ExistingTwo"]) {
+      const projectPath = join(sharedVault, "Projects", projectName);
+      await mkdir(join(projectPath, ".mnemo-vault"), { recursive: true });
+      const projectRealPath = await realpath(projectPath);
+      await writeJsonAtomic(join(projectPath, ".mnemo-vault", "setup-state.json"), {
+        schema: SETUP_STATE_SCHEMA,
+        status: "complete",
+        projectName,
+        vaultPath: projectPath,
+        vaultRealPath: projectRealPath,
+        vaultRootPath: sharedVault,
+        vaultRootRealPath: sharedVaultRealPath,
+        projectRelativePath: `Projects/${projectName}`,
+      });
+    }
+    await writeJsonAtomic(codexConfigPath(fixture.home), {
+      schema: CODEX_CONFIG_SCHEMA,
+      createdBy: CODEX_CONFIG_CREATED_BY,
+      defaultVaultPath: sharedVault,
+      defaultVaultRealPath: sharedVaultRealPath,
+      vaultPath: sharedVault,
+      vaultRealPath: sharedVaultRealPath,
+      approvedAt: new Date().toISOString(),
+    });
+
+    const unresolved = await resolveVault({ env: {}, home: fixture.home, cwd: repoRoot });
+    assert.equal(unresolved.ok, false);
+    assert.match(unresolved.issues.join("\n"), /multiple mnemo-vault projects found/);
+
+    const resolved = await resolveVault({ env: {}, home: fixture.home, cwd: repoRoot, autoCreateProject: true });
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.source, "codexConfigAutoProject");
+    assert.equal(resolved.projectRelativePath, "Projects/TrendRank");
+    assert.equal(resolved.setupState.status, "complete");
+    assert.equal(resolved.setupState.autoProject.createdBy, "mnemo-vault-resolver");
+
+    const state = JSON.parse(await readFile(join(sharedVault, "Projects", "TrendRank", ".mnemo-vault", "setup-state.json"), "utf8"));
+    assert.equal(state.projectName, "TrendRank");
+    assert.equal(state.vaultRootRealPath, sharedVaultRealPath);
+    assert.match(await readFile(join(sharedVault, "Projects", "TrendRank", "프로젝트 개요.md"), "utf8"), /TrendRank/);
   } finally {
     await fixture.cleanup();
   }
