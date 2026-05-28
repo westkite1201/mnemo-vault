@@ -28,7 +28,9 @@ or prepare Obsidian Git integration.
   at `~/.mnemo-vault/config.json`.
 - When only the approved global config pointer exists, follow-up skills should
   infer the current project from the Git remote/repo name and use
-  `Projects/<repo-name>/` automatically.
+  `Projects/<repo-name>/` automatically. Save-oriented follow-up skills may
+  create the missing project folder and setup-state themselves when the trusted
+  vault root is already known.
 - When an approved user-global hook pointer has `autoProjects: true`, the hook
   runner may create a missing `Projects/<repo-name>/` folder with minimal
   work-log directories, complete setup-state, `프로젝트 개요.md`, and

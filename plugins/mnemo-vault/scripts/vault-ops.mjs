@@ -264,7 +264,7 @@ async function recall() {
 }
 
 async function sessionSave() {
-  const vault = await resolveManagedVault();
+  const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
   const topic = String(args.topic || "").trim();
@@ -336,7 +336,7 @@ async function sessionSave() {
 }
 
 async function prCheckpoint() {
-  const vault = await resolveManagedVault();
+  const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
   const metadata = collectPrMetadata(args.projectRoot, {
@@ -423,7 +423,7 @@ async function prCheckpoint() {
 }
 
 async function codebaseResearch() {
-  const vault = await resolveManagedVault();
+  const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
   const projectRoot = resolve(args.projectRoot || process.env.MNEMO_VAULT_PROJECT_ROOT || process.env.PWD || process.cwd());
@@ -481,7 +481,7 @@ async function codebaseResearch() {
 
 async function vaultCommand() {
   const subaction = args.subaction;
-  const vault = await resolveManagedVault({ allowIncomplete: true });
+  const vault = await resolveManagedVault({ allowIncomplete: true, autoCreateProject: subaction === "add" });
   if (!vault.ok) return vault;
 
   if (subaction === "list") return await listVault(vault);
@@ -648,7 +648,10 @@ async function healthCheck(vault) {
 }
 
 async function resolveManagedVault(options = {}) {
-  const resolved = await resolveVault();
+  const resolved = await resolveVault({
+    autoCreateProject: options.autoCreateProject === true,
+    cwd: args.projectRoot || process.env.MNEMO_VAULT_PROJECT_ROOT || process.env.PWD || process.cwd(),
+  });
   if (!resolved.ok) {
     return {
       ok: false,

@@ -125,6 +125,36 @@ async function makeResearchProjectRepo() {
   };
 }
 
+async function seedSharedVaultProject(vaultRoot, projectName) {
+  const projectPath = join(vaultRoot, "Projects", projectName);
+  await mkdir(join(projectPath, ".mnemo-vault"), { recursive: true });
+  const vaultRootRealPath = await realpath(vaultRoot);
+  const projectRealPath = await realpath(projectPath);
+  await writeFile(
+    join(projectPath, ".mnemo-vault", "setup-state.json"),
+    `${JSON.stringify(
+      {
+        schema: "mnemo-vault/setup-state/v1",
+        status: "complete",
+        pluginVersion: "0.1.0",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        projectName,
+        vaultPath: projectPath,
+        vaultRealPath: projectRealPath,
+        vaultRootPath: vaultRoot,
+        vaultRootRealPath,
+        projectRelativePath: `Projects/${projectName}`,
+        knowledgeDomains: ["Agent_memory", "Project_context"],
+        managedArtifacts: [],
+      },
+      null,
+      2
+    )}\n`,
+    "utf8"
+  );
+}
+
 test("recall returns relevant excerpts from managed markdown files", async () => {
   const fixture = await makeFixture();
   try {
@@ -164,6 +194,50 @@ test("session-save creates a collision-suffixed note and skips commit when unrel
     assert.match(run.output.git.reason, /pre-existing git changes make session-save ambiguous/);
   } finally {
     await fixture.cleanup();
+  }
+});
+
+test("session-save auto-bootstraps the inferred project when a vault root has multiple projects", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omob-vault-ops-autoproject-"));
+  try {
+    const sharedVault = join(root, "SecondBrain");
+    const repoRoot = join(root, "workspaces", "TrendRank");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(join(sharedVault, "Projects"), { recursive: true });
+    spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=main", "init"], { encoding: "utf8" });
+    await seedSharedVaultProject(sharedVault, "ExistingOne");
+    await seedSharedVaultProject(sharedVault, "ExistingTwo");
+
+    const run = runVaultOps(sharedVault, [
+      "session-save",
+      "--topic",
+      "Purchase Justification Decision",
+      "--detail",
+      "Capture why TrendRank should use a purchase justification workflow.",
+      "--category",
+      "의사결정",
+      "--type",
+      "decision",
+      "--decision",
+      "Use the purchase justification workflow.",
+      "--project-root",
+      repoRoot,
+      "--no-evidence",
+    ]);
+    assert.equal(run.result.status, 0, run.result.stderr || run.result.stdout);
+    assert.equal(run.output.type, "decision");
+    assert.match(run.output.relativePath, /^작업기록\/의사결정\//);
+
+    const projectPath = join(sharedVault, "Projects", "TrendRank");
+    const state = JSON.parse(await readFile(join(projectPath, ".mnemo-vault", "setup-state.json"), "utf8"));
+    assert.equal(state.status, "complete");
+    assert.equal(state.projectName, "TrendRank");
+    assert.equal(state.autoProject.createdBy, "mnemo-vault-resolver");
+    const note = await readFile(join(projectPath, run.output.relativePath), "utf8");
+    assert.match(note, /Purchase Justification Decision/);
+    assert.match(note, /Use the purchase justification workflow/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 

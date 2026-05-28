@@ -146,6 +146,12 @@ overview automatically. The overview is saved as `프로젝트 개요.md` for hu
 and `.mnemo-vault/codebase-overview.json` as a machine-readable fingerprint. It
 does not inject the vault root's direct setup-state into unrelated repos.
 
+Save-oriented flows (`decision`, `session-save`, `pr-checkpoint`, and
+`codebase-research`) also self-heal this mapping when a trusted vault root is
+already known: if `Projects/<repo-name>/` has no setup-state yet, they create
+the minimal project folder and save into it instead of failing on unrelated
+existing projects.
+
 Install modes:
 
 - `repo-local` (recommended): installs under `<repo>/.codex/` and stores the
@@ -212,7 +218,9 @@ mnemo-vault infers the current project from the Git remote/repo name and looks
 for `Projects/<repo-name>/`. With an approved user-global `--auto-projects`
 hook pointer, that project folder and its initial shallow codebase overview are
 created on first use when missing, which keeps new Conductor workspaces from
-needing a full setup repeat. Subsequent `SessionStart` hooks read the
+needing a full setup repeat. Save-oriented flows can also create the minimal
+project setup-state when the trusted vault root is known but the current repo
+folder is missing. Subsequent `SessionStart` hooks read the
 machine-readable overview and inject only the short summary, common commands,
 and entrypoints so sessions start with useful context without a full repository
 crawl.
