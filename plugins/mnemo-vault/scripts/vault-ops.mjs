@@ -1098,7 +1098,8 @@ function collectPrMetadata(projectRoot, options = {}) {
     ? run("git", ["-C", repoRoot, "diff", "--name-only", `${baseRef}...HEAD`]).stdout.trim().split("\n").filter(Boolean)
     : [];
   const workingTreeChangedFiles = run("git", ["-C", repoRoot, "diff", "--name-only", "HEAD"]).stdout.trim().split("\n").filter(Boolean);
-  const untrackedFiles = run("git", ["-C", repoRoot, "ls-files", "--others", "--exclude-standard"]).stdout.trim().split("\n").filter(Boolean);
+  const untrackedFiles = run("git", ["-C", repoRoot, "ls-files", "--others", "--exclude-standard"]).stdout.trim().split("\n").filter(Boolean)
+    .filter((file) => !isLocalMetadataFile(file));
   const changedFiles = uniqueValues([...committedChangedFiles, ...workingTreeChangedFiles, ...untrackedFiles]);
   const aheadBehind = baseRef ? parseAheadBehind(run("git", ["-C", repoRoot, "rev-list", "--left-right", "--count", `${baseRef}...HEAD`]).stdout) : null;
 
@@ -1118,6 +1119,13 @@ function collectPrMetadata(projectRoot, options = {}) {
     aheadBehind,
     checks,
   };
+}
+
+function isLocalMetadataFile(file) {
+  return file === ".DS_Store" ||
+    file.startsWith(".codex/") ||
+    file.startsWith(".context/") ||
+    file.startsWith(".gstack/");
 }
 
 function emptyPrMetadata(root, options, checks, issue) {

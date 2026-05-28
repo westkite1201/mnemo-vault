@@ -172,6 +172,8 @@ test("pr-checkpoint includes uncommitted files in changed file metadata", async 
   const project = await makeProjectRepo();
   try {
     await writeFile(join(project.root, "src", "uncommitted.js"), "export const pending = true;\n", "utf8");
+    await mkdir(join(project.root, ".codex"), { recursive: true });
+    await writeFile(join(project.root, ".codex", "mnemo-vault.local.json"), "{\"local\":true}\n", "utf8");
     const run = runVaultOps(fixture.vaultPath, [
       "pr-checkpoint",
       "--title",
@@ -185,6 +187,7 @@ test("pr-checkpoint includes uncommitted files in changed file metadata", async 
     const note = await readFile(join(fixture.vaultPath, run.output.relativePath), "utf8");
     assert.match(note, /`src\/index\.js`/);
     assert.match(note, /`src\/uncommitted\.js`/);
+    assert.doesNotMatch(note, /\.codex/);
   } finally {
     await project.cleanup();
     await fixture.cleanup();
