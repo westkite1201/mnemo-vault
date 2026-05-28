@@ -59,10 +59,12 @@ What did we decide last time about the deployment notes?
 Save this architecture decision now.
 Save this session to the Obsidian vault.
 Save a PR checkpoint before creating the pull request.
+Refresh the codebase deep research.
 Show me the vault health check.
 Add a note to the vault for today's API decisions.
 Restore my past Codex sessions to the vault.
 $mnemo-vault-vault-manager Show me the vault health check.
+$mnemo-vault-codebase-research
 $mnemo-vault-decision-capture
 $mnemo-vault-pr-checkpoint
 $mnemo-vault-restore-history
@@ -82,8 +84,8 @@ The setup skill performs:
 
 ## Included Surfaces
 
-- `skills/`: setup, recall, decision capture, session-save, PR checkpoint,
-  vault-manager, and restore-history skills for Codex.
+- `skills/`: setup, recall, codebase research, decision capture, session-save,
+  PR checkpoint, vault-manager, and restore-history skills for Codex.
 - `restore-history`: scans `~/.codex/sessions/` (or `$CODEX_HOME/sessions/`)
   for past Codex rollout JSONL files, parses user messages and tool usage,
   and writes structured Markdown session notes to the vault.
@@ -93,6 +95,8 @@ The setup skill performs:
 - `pr-checkpoint`: saves a required PR/ship boundary note before creating a
   pull request, merge, or deploy, including branch metadata and test/check
   summaries.
+- `codebase-research`: refreshes a durable architecture/navigation guide plus
+  `.mnemo-vault/codebase-research.json`, keyed by `lastScannedCommit`.
 - `vault-manager`: supports list, add, organize-plan/apply, and health-check
   flows for an attached vault.
 - `scripts/`: plugin-local helpers for setup, vault operations, Codex history

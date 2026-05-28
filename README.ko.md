@@ -158,6 +158,7 @@ $mnemo-vault-recall vault layout 결정
 | 단계 | 동작 | 핵심 명령 |
 | :--- | :--- | :--- |
 | **초기화** | 자동 분석으로 프로젝트 정체성 파악 → 한 볼트 안 프로젝트 폴더 생성 | `setup` (auto-analysis + vault-architect) |
+| **리서치** | 코드베이스 아키텍처/탐색 가이드를 깊게 스캔해 지속 문서화 | `codebase-research` |
 | **작업** | 코딩 중 과거 의사결정/실패/리스크를 ranked 로컬 검색으로 회상 | `recall` (3-stage hybrid) |
 | **결정** | 중요한 결정은 근거가 생생할 때 즉시 캡처 | `decision` / decision-capture skill |
 | **기록** | 세션 종료 시 git diff + 의사결정 + 실패 + 리스크 자동 캡처 | `session-save` (evidence-backed + auto-redaction) |
@@ -170,11 +171,12 @@ $mnemo-vault-recall vault layout 결정
 
 ## 💻 명령어
 
-전체 명령 12개로 메모리 라이프사이클을 커버합니다.
+전체 명령 13개로 메모리 라이프사이클을 커버합니다.
 
 | 명령어 | 역할 | 설명 |
 | :--- | :--- | :--- |
 | `/mnemo-vault:setup` | **초기화** | 자동 분석 + vault-architect로 `Projects/<project>/` 생성 |
+| `/mnemo-vault:codebase-research` | **리서치** | `codebase-deep-research.md`와 machine-readable index를 생성/갱신 |
 | `/mnemo-vault:decision` | **결정** | 중요한 아키텍처/제품/API/보안 결정을 즉시 저장 |
 | `/mnemo-vault:session-save` | **기록** | git diff + 의사결정 + 실패 + 리스크 + auto-redaction까지 캡처 |
 | `/mnemo-vault:pr-checkpoint` | **체크포인트** | PR/ship 경계에서 브랜치 메타데이터, 체크 결과, 리스크를 필수 기록 |
@@ -258,7 +260,7 @@ node qa/recall-eval/eval.mjs --vault "$OBSIDIAN_VAULT" --mode ranked
 mnemo-vault/
 ├── .claude-plugin/plugin.json       # Claude 플러그인 manifest
 ├── .agents/plugins/marketplace.json # Codex 마켓플레이스
-├── commands/                         # 10개 슬래시 명령
+├── commands/                         # 13개 슬래시 명령
 ├── agents/                           # 5개 sub-agent
 ├── skills/                           # 4개 auto-active skill
 ├── hooks/                            # SessionStart/Stop hook

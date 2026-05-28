@@ -156,6 +156,7 @@ The original v0.1 6-round interview is deprecated but preserved as an edge-case 
 | Phase | Action | Command |
 | :--- | :--- | :--- |
 | **Initialize** | Auto-analyze project identity → tailored project folder inside one vault | `setup` (auto-analysis + vault-architect) |
+| **Research** | Create/refresh a durable codebase architecture and navigation guide | `codebase-research` |
 | **Work** | Recall past decisions / failures / risks via ranked local search | `recall` (3-stage hybrid) |
 | **Decide** | Capture durable decisions immediately while rationale is fresh | `decision` / decision-capture skill |
 | **Document** | On session end, capture git diff + decisions + failures + risks | `session-save` (evidence-backed + auto-redaction) |
@@ -168,11 +169,12 @@ The original v0.1 6-round interview is deprecated but preserved as an edge-case 
 
 ## 💻 Commands
 
-12 commands cover the full memory lifecycle.
+13 commands cover the full memory lifecycle.
 
 | Command | Role | Description |
 | :--- | :--- | :--- |
 | `/mnemo-vault:setup` | **Bootstrap** | Auto-analysis + vault-architect to build a tailored vault |
+| `/mnemo-vault:codebase-research` | **Research** | Create or refresh `codebase-deep-research.md` plus a machine-readable index |
 | `/mnemo-vault:decision` | **Decide** | Save an important architecture/product/API/security decision immediately |
 | `/mnemo-vault:session-save` | **Record** | Capture git diff + decisions + failures + risks + auto-redaction |
 | `/mnemo-vault:pr-checkpoint` | **Checkpoint** | Required PR/ship boundary note with branch metadata, checks, risks, and redaction |
@@ -256,7 +258,7 @@ Use this data to make **future decisions (e.g. introducing embeddings) data-driv
 mnemo-vault/
 ├── .claude-plugin/plugin.json       # Claude plugin manifest
 ├── .agents/plugins/marketplace.json # Codex marketplace
-├── commands/                         # 10 slash commands
+├── commands/                         # 13 slash commands
 ├── agents/                           # 5 sub-agents
 ├── skills/                           # 4 auto-active skills
 ├── hooks/                            # SessionStart/Stop hooks
