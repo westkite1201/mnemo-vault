@@ -35,6 +35,8 @@ or prepare Obsidian Git integration.
   runner may create a missing `Projects/<repo-name>/` folder with minimal
   work-log directories, complete setup-state, `프로젝트 개요.md`, and
   `.mnemo-vault/codebase-overview.json` on first use.
+- Claude Code lifecycle hooks are packaged under the repository-root `hooks/`
+  directory and should not require mutating `~/.claude/settings.json`.
 - SessionStart should inject only compact project context plus the shallow
   overview summary/commands/entrypoints when available, and include a
   `vault_warning` if the resolved vault path appears to differ from the
@@ -183,10 +185,15 @@ Guidance by question type:
    - Report project name, vault path, resolver source, setup-state status,
      Obsidian Git status, and remaining manual actions.
 
-8. Official Codex hooks choice.
+8. Lifecycle hooks.
+   - Explain that Claude Code loads the plugin's packaged `SessionStart` and
+     `Stop` hooks from repository-root `hooks/hooks.json`; no global
+     `~/.claude/settings.json` hook injection is required.
+   - Explain that Codex does not read Claude Code plugin hooks, so Codex hooks
+     require separate approval and install into `.codex/`.
    - Explain that Codex hooks are officially supported but still modify Codex
      project or user config files.
-  - Recommend `repo-local` because each code repository should point to its
+   - Recommend `repo-local` because each code repository should point to its
      own project folder inside the shared Obsidian vault.
    - Offer `repo-local`, `user-global`, `skip for now`, or `direct input`.
    - For `repo-local`, run from the user's project directory or pass that

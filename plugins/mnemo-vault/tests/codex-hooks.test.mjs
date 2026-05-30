@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 
 const helperPath = join(process.cwd(), "plugins/mnemo-vault/scripts/codex-hooks.mjs");
 const runnerSourcePath = join(process.cwd(), "plugins/mnemo-vault/hooks/codex-hook-runner.mjs");
+const claudeHooksConfigPath = join(process.cwd(), "hooks/hooks.json");
 
 async function makeFixture() {
   const root = await mkdtemp(join(tmpdir(), "omob-codex-hooks-test-"));
@@ -271,6 +272,78 @@ test("Node hook runner auto-resolves project from global default vault", async (
     assert.equal(output.continue, true);
     assert.match(output.hookSpecificOutput.additionalContext, /project="mnemo-vault"/);
     assert.match(output.hookSpecificOutput.additionalContext, /Projects\/mnemo-vault|SecondBrain/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("Claude Code plugin hooks dispatch SessionStart and Stop through the shared runner", async () => {
+  const fixture = await makeFixture();
+  try {
+    const home = join(fixture.root, "home");
+    const repoRoot = join(fixture.root, "mnemo-vault");
+    const sharedVault = join(fixture.root, "Vault");
+    const projectPath = join(sharedVault, "Projects", "mnemo-vault");
+    await mkdir(repoRoot, { recursive: true });
+    await mkdir(projectPath, { recursive: true });
+    await mkdir(home, { recursive: true });
+    const gitInit = spawnSync("git", ["-C", repoRoot, "-c", "init.defaultBranch=master", "init"], { encoding: "utf8" });
+    assert.equal(gitInit.status, 0, gitInit.stderr || gitInit.stdout);
+    spawnSync("git", ["-C", repoRoot, "remote", "add", "origin", "https://github.com/westkite1201/mnemo-vault.git"], { encoding: "utf8" });
+
+    const sharedVaultRealPath = await realpath(sharedVault);
+    const projectRealPath = await realpath(projectPath);
+    await seedSetupState(projectPath, {
+      projectName: "mnemo-vault",
+      vaultPath: projectPath,
+      vaultRealPath: projectRealPath,
+      vaultRootPath: sharedVault,
+      vaultRootRealPath: sharedVaultRealPath,
+      projectRelativePath: "Projects/mnemo-vault",
+    });
+
+    const hooksConfig = JSON.parse(await readFile(claudeHooksConfigPath, "utf8"));
+    assert.equal(hooksConfig.hooks.SessionStart[0].matcher, "startup|clear|compact");
+    assert.equal(hooksConfig.hooks.SessionStart[0].hooks[0].command, "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" session-start");
+    assert.equal(hooksConfig.hooks.Stop[0].hooks[0].command, "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" stop");
+
+    const hookEnv = {
+      ...process.env,
+      CLAUDE_PLUGIN_ROOT: process.cwd(),
+      HOME: home,
+      OBSIDIAN_VAULT: sharedVault,
+    };
+    const sessionStart = spawnSync(hooksConfig.hooks.SessionStart[0].hooks[0].command, {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      shell: true,
+      env: hookEnv,
+    });
+    assert.equal(sessionStart.status, 0, sessionStart.stderr || sessionStart.stdout);
+    const sessionStartOutput = JSON.parse(sessionStart.stdout);
+    assert.equal(sessionStartOutput.continue, true);
+    assert.equal(sessionStartOutput.hookSpecificOutput.hookEventName, "SessionStart");
+    assert.match(sessionStartOutput.hookSpecificOutput.additionalContext, /project="mnemo-vault"/);
+
+    const stop = spawnSync(hooksConfig.hooks.Stop[0].hooks[0].command, {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      shell: true,
+      env: hookEnv,
+    });
+    assert.equal(stop.status, 0, stop.stderr || stop.stdout);
+    assert.match(JSON.parse(stop.stdout).systemMessage, /session-save/);
+
+    const legacyStop = spawnSync("bash", [join(process.cwd(), "hooks/stop-hook.sh")], {
+      cwd: repoRoot,
+      input: JSON.stringify({ cwd: repoRoot }),
+      encoding: "utf8",
+      env: hookEnv,
+    });
+    assert.equal(legacyStop.status, 0, legacyStop.stderr || legacyStop.stdout);
+    assert.match(JSON.parse(legacyStop.stdout).systemMessage, /session-save/);
   } finally {
     await fixture.cleanup();
   }

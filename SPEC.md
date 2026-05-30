@@ -75,7 +75,7 @@ mnemo-vault/
 │   ├── recall.md                # Recall past documents
 │   ├── restore-history.md       # Session history restoration
 │   ├── session-save.md          # Save session to vault
-│   ├── enable-auto-save.md      # Register SessionEnd auto-save hook
+│   ├── enable-auto-save.md      # Verify Claude/Codex lifecycle hooks
 │   └── vault.md                 # Vault management
 ├── agents/
 │   ├── vault-architect.md       # Agent for vault structure design
@@ -92,7 +92,10 @@ mnemo-vault/
 │       └── SKILL.md             # Vault management skill
 ├── hooks/
 │   ├── hooks.json               # Hook configuration
-│   └── stop-hook.sh             # Stop hook script
+│   ├── run-hook.cmd             # Cross-platform Claude hook dispatcher
+│   ├── session-start            # SessionStart hook script
+│   ├── stop                     # Stop hook script
+│   └── stop-hook.sh             # Legacy Stop hook wrapper
 ├── scripts/
 │   ├── install.ps1              # Windows installer
 │   └── install.sh               # Mac/Linux installer
@@ -212,11 +215,12 @@ Manage vault: list, add, organize.
 
 ### 4.4 Hooks
 
-#### Stop Hook
-- **Event**: `Stop`
-- **Behavior**: Prompts user to save session before ending
-- **Skip**: User can type "session-save skip" to suppress
-- **Script**: `hooks/stop-hook.sh` — outputs prompt text asking to save
+#### Claude Code Lifecycle Hooks
+- **Events**: `SessionStart`, `Stop`
+- **Behavior**: `SessionStart` injects compact project memory; `Stop` reminds
+  the agent to save important work with mnemo-vault.
+- **Scripts**: `hooks/run-hook.cmd` dispatches to `hooks/session-start` and
+  `hooks/stop`; `hooks/stop-hook.sh` remains as a legacy wrapper.
 
 ### 4.5 MCP Configuration (`.mcp.json`)
 

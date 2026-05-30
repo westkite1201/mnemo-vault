@@ -184,7 +184,7 @@ The original v0.1 6-round interview is deprecated but preserved as an edge-case 
 | `/mnemo-vault:hygiene` | **Clean (v0.4)** | duplicates / broken links / stale notes (archive only, no deletes) |
 | `/mnemo-vault:refactor` | **Evolve** | Vault audit + safe folder migration |
 | `/mnemo-vault:restore-history` | **Import** | Replay past sessions from `~/.claude/history.jsonl` / `~/.codex/sessions/` |
-| `/mnemo-vault:enable-auto-save` | **Auto-save** | Wire up SessionEnd Stop Hook for automatic recording |
+| `/mnemo-vault:enable-auto-save` | **Hooks** | Verify Claude Code plugin hooks and point Codex users to approved `.codex/` hook setup |
 | `/mnemo-vault:vault` | **Manage** | Vault list / add / organize |
 
 In Codex, use natural-language prompts or `$mnemo-vault-<skill>` to invoke skills directly.
@@ -261,7 +261,7 @@ mnemo-vault/
 ├── commands/                         # 13 slash commands
 ├── agents/                           # 5 sub-agents
 ├── skills/                           # 4 auto-active skills
-├── hooks/                            # SessionStart/Stop hooks
+├── hooks/                            # Claude Code SessionStart/Stop hooks
 ├── config/                           # 🆕 v0.4
 │   ├── redaction-rules.json          # 24 secret patterns
 │   └── PRIVACY.md                    # redaction + incident-response guide

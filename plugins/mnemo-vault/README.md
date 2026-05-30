@@ -103,16 +103,34 @@ The setup skill performs:
   restore, Obsidian app preflight, Obsidian Git setup, and official Codex hooks
   planning.
 - `templates/`: reserved for vault and onboarding templates.
-- `hooks/`: cross-platform Node hook runner for official Codex hooks.
+- root `hooks/`: Claude Code plugin lifecycle hooks for `SessionStart` and
+  `Stop`, dispatching into the shared mnemo-vault Node runner.
+- `plugins/mnemo-vault/hooks/`: shared Node hook runner used by both Claude Code
+  and Codex.
 - `hooks-preview/`: legacy Stop-hook preview template kept for compatibility.
 - `config-snippets/`: hook and feature-flag configuration snippets with
   install-time path placeholders.
 - `tests/`: plugin-local fixture tests for setup, vault ops, Obsidian Git, and
-  Codex hooks behavior.
+  Claude/Codex hooks behavior.
+
+## Claude Code Hooks
+
+Claude Code reads plugin lifecycle hooks from the repository-root `hooks/`
+directory when the `mnemo-vault` plugin is enabled. The plugin ships a
+cross-platform `run-hook.cmd` wrapper plus `session-start` and `stop` scripts.
+
+- `SessionStart` runs on `startup|clear|compact` and injects compact project
+  memory from the resolved Obsidian project.
+- `Stop` reminds Claude Code to save the session with mnemo-vault when useful.
+
+Both hooks use the same resolver as Codex hooks, so they honor
+`OBSIDIAN_VAULT`, approved repo-local Codex pointers, approved user-global
+Codex pointers, and `~/.mnemo-vault/config.json`.
 
 ## Official Codex Hooks
 
-Hooks are not enabled by the manifest or without approval. The setup flow can
+Codex does not read Claude Code plugin hook files. Its hooks are installed
+separately into `.codex/` only after explicit approval. The setup flow can
 install official Codex hooks after vault validation.
 
 Recommended project-local plan:

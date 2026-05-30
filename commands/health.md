@@ -55,22 +55,25 @@ done
 
 **Fix**: `mkdir -p`로 누락된 표준 폴더 생성 제안.
 
-### Check 3: Stop Hook 등록 상태
+### Check 3: Claude/Codex Hook 등록 상태
 
-Claude Code 설정 파일에서 hook이 등록됐는지 확인:
+Claude Code 플러그인 hook 파일이 포함되어 있는지 확인:
 
 ```bash
-SETTINGS="$HOME/.claude/settings.json"
-if [ ! -f "$SETTINGS" ]; then
-  echo "WARN: ~/.claude/settings.json 없음"
-elif ! grep -q "mnemo-vault" "$SETTINGS" 2>/dev/null; then
-  echo "WARN: SessionEnd 훅 미등록 — 자동 저장 안 됨"
+HOOKS="${CLAUDE_PLUGIN_ROOT}/hooks/hooks.json"
+if [ ! -f "$HOOKS" ]; then
+  echo "WARN: Claude Code plugin hooks.json 없음"
+elif ! grep -q "SessionStart" "$HOOKS" || ! grep -q "Stop" "$HOOKS"; then
+  echo "WARN: Claude Code SessionStart/Stop 훅 누락"
 else
-  echo "PASS: 훅 등록됨"
+  echo "PASS: Claude Code 훅 포함됨"
 fi
 ```
 
-**Fix**: `/mnemo-vault:enable-auto-save` 명령 실행 제안.
+Codex에서는 `.codex/hooks.json`의 `SessionStart`/`Stop`도 별도로 확인한다.
+
+**Fix**: Claude는 플러그인 재설치, Codex는 승인 후
+`plugins/mnemo-vault/scripts/codex-hooks.mjs apply` 실행 제안.
 
 ### Check 4: Catalog Freshness
 
@@ -222,7 +225,7 @@ Aggregate the check results into a single Korean report:
 [2] 볼트 디렉토리 + 구조
     {result}
 
-[3] Stop Hook 등록
+[3] Claude/Codex Hook 등록
     {result}
 
 [4] Catalog Freshness
@@ -286,7 +289,7 @@ Only auto-fix issues where the action is reversible/safe:
 
 DO NOT auto-fix:
 - shell profile 수정 (사용자 환경변수)
-- hook 등록 (SessionEnd handler)
+- Codex `.codex/` hook 설치
 - 플러그인 재설치
 
 이런 건 사용자가 수동으로.
