@@ -86,7 +86,7 @@ new_vault() {
     '{
       schema: "mnemo-vault/setup-state/v1",
       status: "complete",
-      pluginVersion: "0.4.1",
+      pluginVersion: "0.4.2",
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
       projectName: "Test Vault",
