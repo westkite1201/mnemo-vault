@@ -186,7 +186,7 @@ $mnemo-vault-recall vault layout 결정
 | `/mnemo-vault:hygiene` | **위생 (v0.4)** | duplicates / broken links / stale 정리 (삭제 X, archive only) |
 | `/mnemo-vault:refactor` | **재편성** | 볼트 감사 + 안전한 폴더 마이그레이션 |
 | `/mnemo-vault:restore-history` | **임포트** | `~/.claude/history.jsonl` / `~/.codex/sessions/`에서 과거 세션 복원 |
-| `/mnemo-vault:enable-auto-save` | **자동 저장** | SessionEnd Stop Hook으로 자동 기록 활성화 |
+| `/mnemo-vault:enable-auto-save` | **훅 확인** | Claude Code 플러그인 훅을 확인하고 Codex의 `.codex/` 훅 설정을 안내 |
 | `/mnemo-vault:vault` | **관리** | 볼트 list / add / organize |
 
 Codex에서는 자연어 또는 `$mnemo-vault-<skill>` 형식으로 호출합니다.
@@ -263,7 +263,7 @@ mnemo-vault/
 ├── commands/                         # 13개 슬래시 명령
 ├── agents/                           # 5개 sub-agent
 ├── skills/                           # 4개 auto-active skill
-├── hooks/                            # SessionStart/Stop hook
+├── hooks/                            # Claude Code SessionStart/Stop hook
 ├── config/                           # 🆕 v0.4
 │   ├── redaction-rules.json          # 24개 시크릿 패턴
 │   └── PRIVACY.md                    # redaction + 사고 회복 가이드

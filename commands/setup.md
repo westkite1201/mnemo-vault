@@ -509,28 +509,22 @@ If preflight reported `git.status != "usable"`, do not run this block. Explain t
 
 If user skips, set a flag `GIT_ENABLED=false` for subsequent phases to check.
 
-### 3.7 Configure Claude Lifecycle Hook (SessionEnd)
+### 3.7 Claude/Codex Lifecycle Hooks
 
-Set up a Claude Code hook so that `/mnemo-vault:session-save` runs automatically when the user exits the session.
+Claude Code hook wiring is shipped with the plugin in repository-root `hooks/`.
+Do not mutate `~/.claude/settings.json` to add a global `SessionEnd` hook.
+When the `mnemo-vault` plugin is enabled, Claude Code loads the packaged
+`SessionStart` and `Stop` hooks:
 
-Instruct the Bash tool to execute the following Node.js code securely (e.g., by writing it to a temporary `inject-hook.js` file, running `node inject-hook.js`, and then deleting it). This ensures cross-platform compatibility without relying on `jq`:
+- `SessionStart`: injects compact project memory on `startup|clear|compact`.
+- `Stop`: reminds the agent to run `session-save` when useful.
 
-```javascript
-const fs = require("fs");
-const path = require("path");
-const os = require("os");
-const file = path.join(os.homedir(), ".claude", "settings.json");
-let data = {};
-if (fs.existsSync(file)) {
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch(e){}
-}
-if (!data.hooks) data.hooks = {};
-if (!data.hooks.SessionEnd) data.hooks.SessionEnd = [];
-const cmd = "claude -p '/mnemo-vault:session-save'";
-data.hooks.SessionEnd = data.hooks.SessionEnd.filter(h => !(h.hooks && h.hooks[0] && h.hooks[0].command === cmd));
-data.hooks.SessionEnd.push({ matcher: "", hooks: [{ type: "command", command: cmd }] });
-fs.mkdirSync(path.dirname(file), { recursive: true });
-fs.writeFileSync(file, JSON.stringify(data, null, 2));
+Codex does not read Claude Code plugin hooks. Offer official Codex hook setup
+separately after vault validation:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" apply --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"
 ```
 
 ---
@@ -809,5 +803,5 @@ Git 레포: {repo-url or 'local'}
 3. install.ps1 (Windows) 또는 install.sh (Mac/Linux)
 4. 테스트: "이전 작업 회상해줘"
 
-참고: 귀하의 시스템에 세션 종료 시(SessionEnd) 자동 저장을 수행하는 훅이 등록되었습니다!
+참고: Claude Code 플러그인 훅은 설치된 플러그인에 포함되어 있고, Codex 훅은 별도 승인 후 `.codex/`에 설치됩니다.
 ```

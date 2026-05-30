@@ -1,37 +1,27 @@
 ---
-description: "Enable automatic session save on exit (Registers SessionEnd hook)"
-allowed-tools: Bash, Read, Write
+description: "Verify mnemo-vault lifecycle hooks for Claude Code and Codex"
+allowed-tools: Bash, Read
 ---
 
 ## Context
-This command registers the `SessionEnd` lifecycle hook in the user's Claude Code configuration so that `/mnemo-vault:session-save` runs automatically whenever the Claude Code session ends. This is specifically useful for existing users who already ran `/mnemo-vault:setup` before the auto-hook feature was introduced, or if a user accidentally wiped their `.claude` configuration directory.
+
+Claude Code lifecycle hooks are shipped with the plugin under
+`${CLAUDE_PLUGIN_ROOT}/hooks/hooks.json`; they do not need a manual
+`~/.claude/settings.json` mutation. Codex hooks are separate and must be
+installed into `.codex/` with explicit approval because Codex does not read
+Claude Code plugin hooks.
 
 ## Your Task
 
-Execute the following Node.js code securely using your Bash tool (e.g., by writing to a temporary `inject-hook.js` file, running `node inject-hook.js`, and then deleting the file). This method avoids reliance on `jq` and ensures robust execution across Windows, Mac, and Linux:
+1. Read `${CLAUDE_PLUGIN_ROOT}/hooks/hooks.json`.
+2. Confirm it contains both `SessionStart` and `Stop`.
+3. Confirm both commands use `${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd`.
+4. If the user is currently in Codex, explain that Codex also needs approved
+   `.codex/` hook setup via `plugins/mnemo-vault/scripts/codex-hooks.mjs`.
 
-```javascript
-const fs = require("fs");
-const path = require("path");
-const os = require("os");
-const file = path.join(os.homedir(), ".claude", "settings.json");
-let data = {};
-if (fs.existsSync(file)) {
-  try { data = JSON.parse(fs.readFileSync(file, "utf8")); } catch(e){}
-}
-if (!data.hooks) data.hooks = {};
-if (!data.hooks.SessionEnd) data.hooks.SessionEnd = [];
-const cmd = "claude -p '/mnemo-vault:session-save'";
-data.hooks.SessionEnd = data.hooks.SessionEnd.filter(h => !(h.hooks && h.hooks[0] && h.hooks[0].command === cmd));
-data.hooks.SessionEnd.push({ matcher: "", hooks: [{ type: "command", command: cmd }] });
-fs.mkdirSync(path.dirname(file), { recursive: true });
-fs.writeFileSync(file, JSON.stringify(data, null, 2));
-```
-
-After executing the script successfully, print the following Korean success message:
+Print a concise Korean status message. If Claude hooks are present, say:
 
 ```text
-🎉 자동 저장 훅(SessionEnd Hook)이 성공적으로 등록되었습니다!
-
-이제 실수로 터미널을 그냥 끄더라도, mnemo-vault이 백그라운드에서 현재 세션의 작업 내역과 의사결정 사항들을 옵시디언 볼트에 안전하게 자동 저장합니다. 코딩에만 집중하세요!
+Claude Code 훅은 플러그인에 포함되어 있습니다: SessionStart는 프로젝트 메모리를 주입하고, Stop은 session-save를 상기시킵니다.
+Codex는 별도 `.codex/` hook 설치가 필요합니다. setup 또는 codex-hooks.mjs apply 단계에서 승인하면 적용됩니다.
 ```
