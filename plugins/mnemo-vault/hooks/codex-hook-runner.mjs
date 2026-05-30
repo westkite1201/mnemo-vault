@@ -376,7 +376,7 @@ async function createAutoProjectStructure(projectPath, vaultRootPath, vaultRootR
   const state = {
     schema: SETUP_STATE_SCHEMA,
     status: "complete",
-    pluginVersion: "0.4.1",
+    pluginVersion: "0.4.2",
     createdAt: now,
     updatedAt: now,
     projectName,

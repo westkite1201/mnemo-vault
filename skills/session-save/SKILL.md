@@ -9,7 +9,7 @@ description: >
   Triggers: 기록해, 저장해, save session, 세션 저장, 작업 기록, 이 작업 기록, save this,
   record this, 기록, 저장, 로그, log, document this, 회의록 작성, 정리해줘,
   중요한 결정, 의사결정 저장, decision capture
-version: 0.4.1
+version: 0.4.2
 allowed-tools:
   - Bash
   - Read

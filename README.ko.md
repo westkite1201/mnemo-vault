@@ -37,7 +37,7 @@
   <a href="#-회상-품질-평가-v03">평가</a>
 </p>
 
-> **🧠 Mnemo-vault — v0.4.1**
+> **🧠 Mnemo-vault — v0.4.2**
 > 원본 [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)에서 포크하여
 > **Mnemo-vault**로 리브랜드한 버전입니다. 셋업 마찰 제거(v0.2),
 > ranked recall + 평가 하네스(v0.3), redaction + hygiene(v0.4)을 추가했습니다.
@@ -326,6 +326,7 @@ Codex 전용:
 
 | 날짜 | PR | 요약 |
 |------|-----|------|
+| 2026-05-30 | [v0.4.2 plugin cache refresh](docs/pr/2026-05-30-v0.4.2-plugin-cache-refresh.md) | Claude Code가 lifecycle hook 수정본을 새 cache로 받도록 plugin/marketplace 버전 bump |
 | 2026-04-28 | [v0.4.1 ship-readiness 패치](docs/pr/2026-04-28-v0.4.1-hardening.md) | README 경고 배너, setup Privacy 동의 단계, offline ranked recall 안내, CONTRIBUTING + Issue 템플릿 |
 | 2026-04-28 | [백업 파일 정리 + vault-manager skill rename](docs/pr/2026-04-28-cleanup-backups.md) | `.original.md` 백업본 `_archive/`로 이동, `obsidian-vault-manager` → `vault-manager` rename |
 | 2026-04-28 | [LICENSE 파일 추가 (MIT + dual copyright)](docs/pr/2026-04-28-license-setup.md) | MIT 본문 + 현재 저자(SeoyeonKim) + 원본 저자(hongdangmoo49) dual copyright |

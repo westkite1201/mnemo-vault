@@ -8,7 +8,7 @@ description: >
   how did we, what did we decide, past decision, 이슈 해결, 작업 기록, 이전 작업, 과거,
   히스토리, 히스토리 확인, 찾아줘, 검색, find, search vault, what was the decision on,
   how was X implemented
-version: 0.4.1
+version: 0.4.2
 allowed-tools:
   - Bash
   - Read

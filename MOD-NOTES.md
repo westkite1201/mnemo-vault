@@ -1,15 +1,16 @@
-# Mnemo-vault — 변경 이력 (v0.2 → v0.4.1)
+# Mnemo-vault — 변경 이력 (v0.2 → v0.4.2)
 
 > **이 문서는?** Mnemo-vault는 [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)을
 > 포크하여 마개조한 결과물입니다. 본 문서는 **upstream 대비 mnemo-vault가 추가/변경한 모든 것**의 변경 이력입니다.
 >
-> 작업 기간: 2026-04-28 (1일 — v0.2 + v0.3 + v0.4 1세션 압축, v0.4.1 hardening 패치 포함)
+> 작업 기간: 2026-04-28 ~ 2026-05-30 (v0.2 + v0.3 + v0.4 1세션 압축, v0.4.1 hardening 패치, v0.4.2 plugin cache refresh 포함)
 > 작업자: westkitedev (with Claude Opus 4.7 + Codex 독립 평가)
 > Upstream Baseline: `hongdangmoo49/oh-my-obsidian` (2026-04-23 기준 main)
 > v0.2 목표: 셋업 마찰 제거 + session-save evidence-backed 격상
 > v0.3 목표: 측정 가능한 회상 — 평가 하네스 + ranked recall + health 진단
 > v0.4 목표: vault 위생 + 시크릿 차단 — hygiene 명령 + redaction rules + **mnemo-vault 리브랜드**
 > v0.4.1 목표: 공식 마켓 제출 직전 ship-readiness — 사용자 동의 / offline ranked 동작 명시 / 기여 가이드
+> v0.4.2 목표: Claude Code plugin cache refresh — lifecycle hook 수정본을 설치/업데이트 경로로 전달
 
 ---
 
@@ -36,6 +37,12 @@
 12. **recall SKILL Stage 3 — local ranked scoring 명시** (API 키/외부 비용 없음)
 13. **CONTRIBUTING.md** (best-effort 정책 + PR 워크플로우 + 시크릿 hygiene 가이드)
 14. **GitHub Issue/PR 템플릿** (`.github/ISSUE_TEMPLATE/{bug,feature,security}.md` + `PULL_REQUEST_TEMPLATE.md`)
+
+### v0.4.2 (plugin cache refresh)
+15. **Claude/Codex lifecycle hook 수정본 배포용 version bump**
+    - `mnemo-vault@mv`가 같은 `0.4.1` cache를 계속 쓰지 않도록 Claude plugin manifest와 marketplace version을 `0.4.2`로 올림.
+    - Codex plugin manifest와 helper `pluginVersion`도 `0.4.2`로 맞춰 설치 상태와 setup-state 기록을 일관화.
+    - 실제 lifecycle hook 동작 변경은 PR #18에서 들어갔고, v0.4.2는 그 변경을 plugin update 경로로 전달하기 위한 배포 패치.
 
 ---
 

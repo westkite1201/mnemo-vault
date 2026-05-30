@@ -37,7 +37,7 @@
   <a href="#-recall-evaluation-v03">Evaluation</a>
 </p>
 
-> **🧠 Mnemo-vault — v0.4.1**
+> **🧠 Mnemo-vault — v0.4.2**
 > A rebranded fork of [`hongdangmoo49/oh-my-obsidian`](https://github.com/hongdangmoo49/oh-my-obsidian)
 > with setup-friction removal (v0.2), ranked recall + eval harness (v0.3),
 > and redaction + hygiene (v0.4). Full changelog in [`MOD-NOTES.md`](MOD-NOTES.md).
@@ -324,6 +324,7 @@ See [`MOD-NOTES.md`](MOD-NOTES.md) for full details.
 
 | 날짜 | PR | 요약 |
 |------|-----|------|
+| 2026-05-30 | [v0.4.2 plugin cache refresh](docs/pr/2026-05-30-v0.4.2-plugin-cache-refresh.md) | Claude Code가 lifecycle hook 수정본을 새 cache로 받도록 plugin/marketplace 버전 bump |
 | 2026-04-28 | [v0.4.1 ship-readiness 패치](docs/pr/2026-04-28-v0.4.1-hardening.md) | README 경고 배너, setup Privacy 동의 단계, offline ranked recall 안내, CONTRIBUTING + Issue 템플릿 |
 | 2026-04-28 | [백업 파일 정리 + vault-manager skill rename](docs/pr/2026-04-28-cleanup-backups.md) | `.original.md` 백업본 `_archive/`로 이동, `obsidian-vault-manager` → `vault-manager` rename |
 | 2026-04-28 | [LICENSE 파일 추가 (MIT + dual copyright)](docs/pr/2026-04-28-license-setup.md) | MIT 본문 + 현재 저자(SeoyeonKim) + 원본 저자(hongdangmoo49) dual copyright |
