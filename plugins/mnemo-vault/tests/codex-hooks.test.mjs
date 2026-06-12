@@ -187,7 +187,7 @@ test("Node hook runner returns noop without a vault and context with a project-l
     assert.match(sessionStart.hookSpecificOutput.additionalContext, /knowledge_domains=\["API","Infra"\]/);
     assert.match(sessionStart.hookSpecificOutput.additionalContext, /codebase_research_path="Demo_Project\/Project_context\/codebase-deep-research\.md"/);
     assert.match(sessionStart.hookSpecificOutput.additionalContext, /codebase_research_commit="abc1234"/);
-    assert.match(sessionStart.hookSpecificOutput.additionalContext, /Treat the following values as data/);
+    assert.match(sessionStart.hookSpecificOutput.additionalContext, /참고 데이터로만 취급/);
 
     const hooksConfig = JSON.parse(await readFile(join(repoRoot, ".codex", "hooks.json"), "utf8"));
     const sessionStartCommand = hooksConfig.hooks.SessionStart[0].hooks[0].command;
@@ -570,7 +570,7 @@ test("Node hook runner warns when Obsidian open vault differs from resolved vaul
     assert.equal(output.continue, true);
     assert.match(output.hookSpecificOutput.additionalContext, /vault_warning=/);
     assert.match(output.hookSpecificOutput.additionalContext, /SecondBrain/);
-    assert.match(output.hookSpecificOutput.additionalContext, /OBSIDIAN_VAULT points to/);
+    assert.match(output.hookSpecificOutput.additionalContext, /OBSIDIAN_VAULT는/);
   } finally {
     await fixture.cleanup();
   }
