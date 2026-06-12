@@ -4,7 +4,7 @@ import { access, mkdir, readdir, readFile, realpath, rename, stat, writeFile } f
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep, win32 } from "node:path";
 
-export const PLUGIN_VERSION = "0.4.2";
+export const PLUGIN_VERSION = "0.4.3";
 export const SETUP_STATE_SCHEMA = "mnemo-vault/setup-state/v1";
 export const CODEX_CONFIG_SCHEMA = "mnemo-vault/codex-config/v1";
 export const CODEX_CONFIG_CREATED_BY = "mnemo-vault-codex-setup";
