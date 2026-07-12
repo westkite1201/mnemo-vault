@@ -10,6 +10,12 @@ project. This is deeper than the lightweight `프로젝트 개요.md` generated 
 hooks: it should become the stable architecture and navigation guide future
 agents can recall before making large changes.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Contract
 
 - Run after mnemo-vault setup has completed.
@@ -27,7 +33,7 @@ agents can recall before making large changes.
 1. Check vault health:
 
 ```bash
-node scripts/vault-ops.mjs vault health-check
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
 ```
 
 2. Inspect the repository with focused reads:
@@ -51,7 +57,7 @@ entrypoints relevant to the project.
 4. Save the research through the helper:
 
 ```bash
-node scripts/vault-ops.mjs codebase-research \
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" codebase-research \
   --project-root "<current project root>" \
   --detail-file "<temporary research notes file>"
 ```

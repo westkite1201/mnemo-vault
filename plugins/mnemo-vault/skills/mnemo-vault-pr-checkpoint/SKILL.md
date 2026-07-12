@@ -9,6 +9,12 @@ Use this skill before PR, ship, merge, or deploy workflows. The goal is to make
 release boundaries memorable: what changed, what was tested, what risks remain,
 and which branch/base the agent was about to publish.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Contract
 
 - Run this before `gh pr create`, merge, deploy, or any "ship it" workflow.
@@ -24,7 +30,7 @@ and which branch/base the agent was about to publish.
 1. Run a vault health check:
 
 ```bash
-node scripts/vault-ops.mjs vault health-check
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
 ```
 
 2. Infer the PR title, base branch, test/check summary, unresolved risks, and
@@ -33,7 +39,7 @@ node scripts/vault-ops.mjs vault health-check
 3. Save the checkpoint:
 
 ```bash
-node scripts/vault-ops.mjs pr-checkpoint \
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" pr-checkpoint \
   --project-root "<current project root>" \
   --title "<PR title or branch summary>" \
   --base "<target base branch>" \

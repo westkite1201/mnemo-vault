@@ -9,6 +9,12 @@ Use this skill when the user explicitly wants to save, record, or summarize the
 current session into the Obsidian vault. Also use it proactively when a
 high-signal durable decision should be captured before context is lost.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Contract
 
 - Mutating use requires a resolved vault with `setup-state.status == "complete"`.
@@ -30,7 +36,7 @@ high-signal durable decision should be captured before context is lost.
 ## Helper
 
 ```bash
-node scripts/vault-ops.mjs session-save \
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" session-save \
   --topic "<topic>" \
   --detail "<summary>" \
   --category "세션기록" \

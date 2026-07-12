@@ -45,20 +45,25 @@ or prepare Obsidian Git integration.
 - Do not depend on repository root scripts, root `bin/`, or legacy Claude-only
   environment variables.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Helper Scripts
 
-Resolve the plugin directory from this skill location, then use plugin-local
-helpers:
+Use plugin-local helpers through `MNEMO_VAULT_PLUGIN_ROOT`:
 
 ```bash
-node scripts/obsidian-app-preflight.mjs check
-node scripts/setup-vault.mjs dry-run --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs apply --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs attach --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs validate --vault "<path>"
-node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<repo>" --vault "<path>"
-node scripts/codex-hooks.mjs apply --mode repo-local --repo-root "<repo>" --vault "<path>"
-node scripts/obsidian-git-setup.mjs check "<path>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/obsidian-app-preflight.mjs" check
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" apply --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" attach --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" validate --vault "<path>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root "<repo>" --vault "<path>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" apply --mode repo-local --repo-root "<repo>" --vault "<path>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/obsidian-git-setup.mjs" check "<path>"
 ```
 
 Only add `--create-config-pointer`, `--git init`, Obsidian Git `apply`, package
@@ -199,10 +204,10 @@ Guidance by question type:
    - For `repo-local`, run from the user's project directory or pass that
      directory with `--repo-root`; the helper normalizes it to the Git worktree
      root:
-     `node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"`
+     `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"`
    - For `user-global`, recommend auto-project mode when the user has many
      Conductor workspaces:
-     `node scripts/codex-hooks.mjs plan --mode user-global --vault "<obsidian-vault-root>" --auto-projects"`
+     `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan --mode user-global --vault "<obsidian-vault-root>" --auto-projects`
    - Explain that `user-global --auto-projects` installs one computer-level
      hook dispatcher under `~/.codex/` and resolves each Git repo to
      `Projects/<repo-name>`, creating that project folder on first use when it
@@ -228,7 +233,7 @@ Guidance by question type:
 
 9. Optional History Restore (non-blocking).
    - After validation, check if Codex session data exists by running:
-     `node scripts/codex-history.mjs scan --cwd "<current-working-dir>"`
+     `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" scan --cwd "<current-working-dir>"`
    - If sessions are found, offer restore using the four-choice interaction mode:
      ```text
      Codex 세션 기록 N개를 발견했습니다. 볼트에 복원할까요?
@@ -240,7 +245,7 @@ Guidance by question type:
      4. 직접 입력
      ```
    - If user approves, run:
-     `node scripts/codex-history.mjs restore --vault "<obsidian-vault-root>" --cwd "<current-working-dir>"`
+     `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" restore --vault "<obsidian-vault-root>" --cwd "<current-working-dir>"`
    - Report the result (number restored, number skipped, git commit status).
    - If any error occurs, print a warning and continue to the success message.
    - This entire step is non-blocking: failures do not affect setup status.

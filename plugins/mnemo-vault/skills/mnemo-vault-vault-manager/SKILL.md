@@ -9,6 +9,12 @@ Use this skill when the user wants to inspect the vault structure, add a new
 document, organize root-level loose markdown files into `작업기록/세션기록`,
 or run a vault health check.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Contract
 
 - `list` and `health-check` may run with an attached or incomplete vault if the
@@ -27,11 +33,11 @@ or run a vault health check.
 ## Helpers
 
 ```bash
-node scripts/vault-ops.mjs vault list
-node scripts/vault-ops.mjs vault add --title "<title>" --body "<body>" --relative-dir "<safe dir>"
-node scripts/vault-ops.mjs vault organize-plan
-node scripts/vault-ops.mjs vault organize-apply --plan-token "<token>" --move "old.md:작업기록/세션기록/old.md"
-node scripts/vault-ops.mjs vault health-check
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault list
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault add --title "<title>" --body "<body>" --relative-dir "<safe dir>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault organize-plan
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault organize-apply --plan-token "<token>" --move "old.md:작업기록/세션기록/old.md"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
 ```
 
 ## Expected Flow

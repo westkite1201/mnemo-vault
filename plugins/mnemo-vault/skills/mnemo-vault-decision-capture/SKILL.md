@@ -9,6 +9,12 @@ Use this skill immediately when the session reaches a durable decision worth
 remembering. This is for "save it while the context is still fresh", not only at
 session end.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Decision Threshold
 
 Capture the decision when at least one is true:
@@ -34,7 +40,7 @@ tweaks, temporary debugging moves, or obvious implementation details.
 ## Helper
 
 ```bash
-node scripts/vault-ops.mjs session-save \
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" session-save \
   --topic "<decision title>" \
   --detail "<decision, context, alternatives, rationale, risks>" \
   --category "의사결정" \

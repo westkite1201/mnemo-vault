@@ -9,6 +9,12 @@ Use this skill when the user wants to restore past Codex CLI session history,
 migrate existing session transcripts, or import historical coding sessions into
 the Obsidian vault as structured knowledge documents.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Contract
 
 - Mutating use requires a resolved vault with `setup-state.status == "complete"`.
@@ -26,11 +32,11 @@ helpers:
 
 ```bash
 # Step 1: Build session catalog (pre-extracts metadata, zero LLM tokens)
-node scripts/transcript-preextract.mjs scan --vault <path> --source codex \
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/transcript-preextract.mjs" scan --vault <path> --source codex \
   [--cwd <path>] [--recent <N>] [--from <date>] [--to <date>]
 
 # Step 2: Restore Codex sessions to vault (also updates catalog)
-node scripts/codex-history.mjs restore --vault <path> \
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" restore --vault <path> \
   --update-catalog \
   [--cwd <path>] [--recent <N>] [--from <date>] [--to <date>]
 ```
@@ -71,7 +77,7 @@ The helper automatically detects the Codex session directory:
 
 2. Run `transcript-preextract.mjs scan` to build the session catalog:
    ```bash
-   node scripts/transcript-preextract.mjs scan --source codex --vault <path> [scope flags]
+   node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/transcript-preextract.mjs" scan --source codex --vault <path> [scope flags]
    ```
    This creates `.mnemo-vault/session-catalog.json` with pre-extracted metadata.
 

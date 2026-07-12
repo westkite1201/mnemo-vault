@@ -9,6 +9,12 @@ Use this skill when the user asks about previous decisions, earlier fixes, past
 session notes, troubleshooting history, or knowledge that should already exist
 in the Obsidian vault.
 
+## Installed Plugin Root
+
+`MNEMO_VAULT_PLUGIN_ROOT` is the absolute plugin directory whose `skills/`
+child contains this `SKILL.md`. Resolve it from this installed skill resource,
+never from the caller's current working directory.
+
 ## Contract
 
 - Resolve the vault through the Codex resolver contract. If the vault does not
@@ -21,7 +27,7 @@ in the Obsidian vault.
 ## Helper
 
 ```bash
-node scripts/vault-ops.mjs recall --query "<user query>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" recall --query "<user query>"
 ```
 
 ## Expected Flow
