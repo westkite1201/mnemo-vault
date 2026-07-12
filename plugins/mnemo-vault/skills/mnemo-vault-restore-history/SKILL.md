@@ -75,7 +75,7 @@ The helper automatically detects the Codex session directory:
    4. 직접 입력
    ```
 
-2. Run `transcript-preextract.mjs scan` to build the session catalog:
+2. Run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/transcript-preextract.mjs" scan` to build the session catalog:
    ```bash
    node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/transcript-preextract.mjs" scan --source codex --vault <path> [scope flags]
    ```
@@ -97,7 +97,7 @@ The helper automatically detects the Codex session directory:
    4. 직접 입력
    ```
 
-5. Run `codex-history.mjs restore --update-catalog` with the confirmed scope.
+5. Run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" restore --update-catalog` with the confirmed scope.
    The `--update-catalog` flag updates `session-catalog.json` with
    `documentGenerated: true` for each restored session.
 

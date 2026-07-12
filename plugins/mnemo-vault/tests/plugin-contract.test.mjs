@@ -19,6 +19,29 @@ const skillNames = [
   "restore-history",
   "vault-manager",
 ];
+const helperExecutableNames = [
+  "codex-history.mjs",
+  "codex-hooks.mjs",
+  "obsidian-app-preflight.mjs",
+  "obsidian-git-setup.mjs",
+  "setup-vault.mjs",
+  "transcript-preextract.mjs",
+  "vault-ops.mjs",
+];
+
+function assertInstructionsUseInstalledHelperPath(document, documentPath) {
+  const bareHelper = new RegExp(`(?<!scripts/)\\b(?:${helperExecutableNames.map(escapeRegex).join("|")})\\b`);
+  const instruction = /\b(?:run|offer|require|use|apply|attach|check|validate|scan|restore)\b/i;
+  for (const [index, line] of document.split("\n").entries()) {
+    if (bareHelper.test(line) && instruction.test(line)) {
+      assert.fail(`${documentPath}:${index + 1} must use a complete installed helper invocation: ${line.trim()}`);
+    }
+  }
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 async function createCompleteDirectVault(root) {
   const vaultPath = join(root, "vault");
@@ -78,6 +101,7 @@ test("Codex skills resolve bundled helpers from the installed plugin root", asyn
     const skill = await readFile(skillPath, "utf8");
     assert.doesNotMatch(skill, /node scripts\//, skillPath);
     assert.match(skill, /MNEMO_VAULT_PLUGIN_ROOT\/scripts\//, skillPath);
+    assertInstructionsUseInstalledHelperPath(skill, skillPath);
   }
 });
 

@@ -133,9 +133,9 @@ Guidance by question type:
    - If running in a container, never install a desktop app. Ask whether to
      continue and install Obsidian on the desktop host later.
    - In WSL, only use the Windows host check/install path after approval.
-   - Preserve the successful preflight JSON and pass it to
-     `setup-vault.mjs --preflight-json ...` so setup-state records the real
-     preflight outcome.
+   - Preserve the successful preflight JSON and pass it to the selected
+     `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs"` invocation so
+     setup-state records the real preflight outcome.
 
 2. Interview the user.
    - Ask one focused Korean or English question at a time.
@@ -156,14 +156,14 @@ Guidance by question type:
    - Regenerate if the user asks for changes.
 
 4. Dry run.
-   - Run `setup-vault.mjs dry-run --preflight-json "<saved-json-or-file>"`.
+   - Run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run --preflight-json "<saved-json-or-file>"`.
    - Present planned artifacts and approvals still required.
    - If resolver completion is missing, prefer the official repo-local Codex
      hooks step later in this flow instead of asking beginners to configure
      `OBSIDIAN_VAULT` or a global config pointer first.
 
 5. Apply after approval.
-   - Run `setup-vault.mjs apply --preflight-json "<saved-json-or-file>"`.
+   - Run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" apply --preflight-json "<saved-json-or-file>"`.
    - Add `--create-config-pointer` only if the user approved that pointer.
    - Add `--git init` only if the user approved git initialization.
    - Do not add `--git init` if preflight reported `git.status != "usable"`.
@@ -185,8 +185,8 @@ Guidance by question type:
      commands or offer safe/manual fallback.
 
 7. Validate.
-   - Run `setup-vault.mjs validate`.
-   - If Obsidian Git was applied, run `obsidian-git-setup.mjs validate`.
+   - Run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" validate`.
+   - If Obsidian Git was applied, run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/obsidian-git-setup.mjs" validate`.
    - Report project name, vault path, resolver source, setup-state status,
      Obsidian Git status, and remaining manual actions.
 
@@ -228,7 +228,7 @@ Guidance by question type:
      project's `.codex/` settings in Codex, start a new Codex session from the
      project directory, then ask `Show me the vault health check.`
    - Apply only after explicit approval.
-   - After apply, run `setup-vault.mjs validate --vault "<obsidian-vault-root>"` again
+   - After apply, run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" validate --vault "<obsidian-vault-root>"` again
      and report the `codexHooks` status.
 
 9. Optional History Restore (non-blocking).
@@ -253,7 +253,7 @@ Guidance by question type:
 ## Re-Run Behavior
 
 - If setup state is missing and the vault already exists, offer
-  `setup-vault.mjs attach --preflight-json "<saved-json-or-file>"` only for a
+  `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" attach --preflight-json "<saved-json-or-file>"` only for a
   compatible no-overwrite attach. If the vault already has conflicting managed
   files or a stray `.mnemo-vault` directory, explain that manual cleanup or a
   fresh vault path is required before attach.
@@ -263,7 +263,7 @@ Guidance by question type:
   require a diff/dry-run and separate approval.
 - Codex hooks installation and changes to `.codex/config.toml`,
   `.codex/hooks.json`, `.codex/hooks/`, or `.codex/mnemo-vault.local.json`
-  require `codex-hooks.mjs plan` output and separate approval.
+  require `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan` output and separate approval.
 
 ## Output Style
 
