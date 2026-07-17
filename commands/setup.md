@@ -73,8 +73,9 @@ least two knowledge domains. Confirm the vault path as well.
 
 ## 3. Preview, Approval, and Setup
 
-Run `setup-vault.mjs dry-run` with the confirmed inputs. Preserve the returned
-preflight JSON and use the same inputs for the selected operation.
+Run `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run` with the
+confirmed inputs. Preserve the returned preflight JSON and use the same inputs
+for the selected operation.
 
 ```bash
 node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run \
@@ -92,8 +93,9 @@ node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run \
 Show the planned artifacts and every approval the helper reports. Ask the user
 to choose one of: apply the preview, attach the compatible existing vault, or
 stop. Do not proceed until the user explicitly approves `apply` or `attach`.
-After approval, run exactly one selected operation: `setup-vault.mjs apply` or
-`setup-vault.mjs attach`.
+After approval, run exactly one selected operation:
+`node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" apply` or
+`node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" attach`.
 
 For a new vault, use the selected helper operation with exactly the preserved
 inputs:

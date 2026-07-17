@@ -35,7 +35,8 @@ function assertInstructionsUseInstalledHelperPath(document, documentPath) {
   const instruction = /\b(?:run|offer|require|use|apply|attach|check|validate|scan|restore)\b/i;
   for (const [index, line] of document.split("\n").entries()) {
     const helperMatch = line.match(helperExecutablePattern);
-    if (!helperMatch || (!instruction.test(line) && !/\bnode\b/.test(line))) continue;
+    const startsCwdRelativeHelper = helperMatch && line.trimStart().startsWith(`./scripts/${helperMatch[1]}`);
+    if (!helperMatch || (!instruction.test(line) && !/\bnode\b/.test(line) && !startsCwdRelativeHelper)) continue;
     const expectedPrefix = `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/${helperMatch[1]}"`;
     assert.ok(
       line.includes(expectedPrefix),
@@ -135,6 +136,7 @@ test("helper instruction contract rejects non-installed helper invocation forms"
     'Run node "./scripts/vault-ops.mjs" vault health-check.',
     'Run node "/tmp/mnemo-vault/scripts/vault-ops.mjs" vault health-check.',
     "Run vault-ops.mjs vault health-check.",
+    "./scripts/vault-ops.mjs vault list",
     `${valid}\nRun vault-ops.mjs vault health-check.`,
   ]) {
     assert.throws(() => assertInstructionsUseInstalledHelperPath(invalid, "fixture"), /must use node/);
@@ -145,12 +147,20 @@ test("helper instruction contract rejects non-installed helper invocation forms"
 
 test("Claude setup delegates setup mutations to the common helper", async () => {
   const command = await readFile(join(repositoryRoot, "commands", "setup.md"), "utf8");
+  assertInstructionsUseInstalledHelperPath(command, "commands/setup.md");
   assertSetupCommandContract(command);
-  assert.match(command, /setup-vault\.mjs dry-run/);
-  assert.match(command, /setup-vault\.mjs (?:apply|attach)/);
+  assert.match(command, /setup-vault\.mjs"? dry-run/);
+  assert.match(command, /setup-vault\.mjs"? (?:apply|attach)/);
   assert.doesNotMatch(command, /mkdir -p "\$VAULT"/);
   assert.doesNotMatch(command, /git init -b main/);
   assert.doesNotMatch(command, /\[Environment\]::SetEnvironmentVariable/);
+});
+
+test("helper instruction contract rejects cwd-relative setup commands", () => {
+  assert.throws(
+    () => assertInstructionsUseInstalledHelperPath("node ./scripts/setup-vault.mjs dry-run", "fixture"),
+    /must use node/
+  );
 });
 
 test("setup command contract rejects direct mutations without rejecting safety descriptions", () => {
