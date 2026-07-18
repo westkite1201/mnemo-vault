@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { loadBundledRedactor, redactJsonValue } from "./redaction.mjs";
 import {
@@ -1331,7 +1332,17 @@ async function expandCatalogMatches(vaultPath, catalogMatches, keywords) {
         if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
           throw new Error(`catalog document must be a regular file: ${match.documentPath}`);
         }
-        const content = await readFile(target.targetPath, "utf8");
+        const handle = await open(target.targetPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+        let content;
+        try {
+          const openedStat = await handle.stat();
+          if (!openedStat.isFile()) {
+            throw new Error(`catalog document must remain a regular file: ${match.documentPath}`);
+          }
+          content = await handle.readFile({ encoding: "utf8" });
+        } finally {
+          await handle.close();
+        }
         const lowerContent = content.toLowerCase();
         let firstHit = -1;
         for (const kw of keywords) {

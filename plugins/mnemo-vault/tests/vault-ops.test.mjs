@@ -244,6 +244,13 @@ test("recall does not expand a catalog document symlink that points outside the 
   }
 });
 
+test("catalog expansion uses a no-follow file descriptor after its symlink check", async () => {
+  const source = await readFile(scriptPath, "utf8");
+  assert.match(source, /open\(target\.targetPath, fsConstants\.O_RDONLY \| fsConstants\.O_NOFOLLOW\)/);
+  assert.match(source, /await handle\.stat\(\)/);
+  assert.match(source, /await handle\.readFile\(\{ encoding: "utf8" \}\)/);
+});
+
 test("recall expands an in-vault markdown catalog document", async () => {
   const fixture = await makeFixture();
   try {
