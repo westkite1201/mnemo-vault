@@ -107,6 +107,8 @@ function assertSetupCommandContract(document) {
   const allowedToolsLines = document.match(/^allowed-tools:.*$/gm) || [];
   assert.deepEqual(allowedToolsLines, [exactAllowedToolsLine]);
   assertClaudeSetupHelperFences(document);
+  assertOptionalIntegrationApprovalSequence(document, "codex-hooks.mjs", "plan");
+  assertOptionalIntegrationApprovalSequence(document, "obsidian-git-setup.mjs", "check");
 
   for (const [index, originalLine] of document.split("\n").entries()) {
     const line = originalLine.trim();
@@ -120,6 +122,25 @@ function assertSetupCommandContract(document) {
       `commands/setup.md:${index + 1} contains a direct mutation instruction: ${line}`
     );
   }
+}
+
+function assertOptionalIntegrationApprovalSequence(document, helperName, initialAction) {
+  const helperActionPattern = new RegExp(
+    `node "\\$\\{CLAUDE_PLUGIN_ROOT\\}/plugins/mnemo-vault/scripts/${escapeRegex(helperName)}"\\s+(plan|check|apply|validate)\\b`,
+    "g"
+  );
+  const actions = [...document.matchAll(helperActionPattern)];
+  if (actions.length === 0) return;
+  assert.deepEqual(
+    actions.map((match) => match[1]),
+    [initialAction, "apply", "validate"],
+    `commands/setup.md must run ${helperName} as ${initialAction}, then apply, then validate`
+  );
+  const approvalIndex = document.indexOf("AskUserQuestion", actions[0].index);
+  assert.ok(
+    approvalIndex > actions[0].index && approvalIndex < actions[1].index,
+    `commands/setup.md must request separate AskUserQuestion approval between ${helperName} ${initialAction} and apply`
+  );
 }
 
 function escapeRegex(value) {
@@ -360,4 +381,17 @@ test("setup command contract isolates helper phases and input values", () => {
     "```",
   ].join("\n");
   assert.throws(() => assertSetupCommandContract(priorShellInput), /must not reference an earlier shell variable/);
+});
+
+test("setup command contract requires optional approval before apply", () => {
+  const approvalAfterApply = [
+    `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan`,
+    `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" apply`,
+    "AskUserQuestion",
+    `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" validate`,
+  ].join("\n");
+  assert.throws(
+    () => assertOptionalIntegrationApprovalSequence(approvalAfterApply, "codex-hooks.mjs", "plan"),
+    /must request separate AskUserQuestion approval/
+  );
 });
