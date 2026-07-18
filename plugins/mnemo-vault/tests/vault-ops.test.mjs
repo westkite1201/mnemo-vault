@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const pluginPath = join(process.cwd(), "plugins/mnemo-vault");
@@ -70,6 +70,32 @@ function runVaultOps(vaultPath, args, extraEnv = {}, executablePath = scriptPath
     result,
     output: result.stdout ? JSON.parse(result.stdout) : null,
   };
+}
+
+async function writeCatalogEntry(vaultPath, documentPath) {
+  await writeFile(
+    join(vaultPath, ".mnemo-vault", "session-catalog.json"),
+    `${JSON.stringify({
+      sessions: [
+        {
+          id: "catalog-session",
+          source: "codex",
+          sourceFile: "sessions/catalog-session.jsonl",
+          date: "2026-07-18",
+          startTime: "10:00:00",
+          firstUserMessage: "Catalog safety query",
+          toolsUsed: [],
+          filesModified: [],
+          errorSignalCount: 0,
+          documentGenerated: true,
+          documentPath,
+          topic: "Catalog safety query",
+          category: "세션기록",
+        },
+      ],
+    })}\n`,
+    "utf8"
+  );
 }
 
 async function makePluginWithoutRedactionPolicy() {
@@ -176,6 +202,61 @@ test("recall returns relevant excerpts from managed markdown files", async () =>
     assert.equal(run.result.status, 0);
     assert.equal(run.output.results[0].path, "Demo_Project/API/auth.md");
     assert.match(run.output.results[0].excerpt, /OAuth token flow/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("recall does not expand a catalog document path that traverses outside the vault", async () => {
+  const fixture = await makeFixture();
+  const outsidePath = join(fixture.root, "..", `${basename(fixture.root)}-outside.md`);
+  try {
+    await writeFile(outsidePath, "OUTSIDE_CATALOG_SECRET", "utf8");
+    await writeCatalogEntry(fixture.vaultPath, `../../${basename(outsidePath)}`);
+
+    const run = runVaultOps(fixture.vaultPath, ["recall", "--query", "Catalog safety"]);
+
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.results[0].source, "catalog-only");
+    assert.doesNotMatch(JSON.stringify(run.output), /OUTSIDE_CATALOG_SECRET/);
+  } finally {
+    await rm(outsidePath, { force: true });
+    await fixture.cleanup();
+  }
+});
+
+test("recall does not expand a catalog document symlink that points outside the vault", async () => {
+  const fixture = await makeFixture();
+  try {
+    const outsidePath = join(fixture.root, "outside.md");
+    const linkPath = join(fixture.vaultPath, "Demo_Project", "API", "outside-link.md");
+    await writeFile(outsidePath, "SYMLINK_CATALOG_SECRET", "utf8");
+    await symlink(outsidePath, linkPath);
+    await writeCatalogEntry(fixture.vaultPath, "Demo_Project/API/outside-link.md");
+
+    const run = runVaultOps(fixture.vaultPath, ["recall", "--query", "Catalog safety"]);
+
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.results[0].source, "catalog-only");
+    assert.doesNotMatch(JSON.stringify(run.output), /SYMLINK_CATALOG_SECRET/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("recall expands an in-vault markdown catalog document", async () => {
+  const fixture = await makeFixture();
+  try {
+    const documentPath = "Demo_Project/API/detail.md";
+    await writeFile(join(fixture.vaultPath, documentPath), "# Detail\nNormal expanded body\n", "utf8");
+    await writeCatalogEntry(fixture.vaultPath, documentPath);
+
+    const run = runVaultOps(fixture.vaultPath, ["recall", "--query", "Catalog safety"]);
+
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.results[0].source, "catalog+document");
+    assert.equal(run.output.results[0].path, documentPath);
+    assert.match(run.output.results[0].excerpt, /Normal expanded body/);
   } finally {
     await fixture.cleanup();
   }

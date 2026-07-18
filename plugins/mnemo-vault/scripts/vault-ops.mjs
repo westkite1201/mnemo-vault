@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { loadBundledRedactor, redactJsonValue } from "./redaction.mjs";
 import {
@@ -10,6 +10,7 @@ import {
   nowIso,
   normalizeVaultRelativePath,
   pathExists,
+  resolveSafeVaultTarget,
   resolveVault,
   sanitizePathSegment,
   slugifyAscii,
@@ -1321,9 +1322,16 @@ async function expandCatalogMatches(vaultPath, catalogMatches, keywords) {
   for (const match of catalogMatches) {
     if (match.documentGenerated && match.documentPath) {
       // Read the actual document for full excerpt
-      const docPath = join(vaultPath, match.documentPath.replace(/\\/g, "/"));
       try {
-        const content = await readFile(docPath, "utf8");
+        const target = await resolveSafeVaultTarget(vaultPath, match.documentPath);
+        if (!target.normalized.endsWith(".md")) {
+          throw new Error(`catalog document must be markdown: ${match.documentPath}`);
+        }
+        const fileStat = await lstat(target.targetPath);
+        if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+          throw new Error(`catalog document must be a regular file: ${match.documentPath}`);
+        }
+        const content = await readFile(target.targetPath, "utf8");
         const lowerContent = content.toLowerCase();
         let firstHit = -1;
         for (const kw of keywords) {
@@ -1331,10 +1339,9 @@ async function expandCatalogMatches(vaultPath, catalogMatches, keywords) {
           const hit = lowerContent.indexOf(kw);
           if (hit >= 0 && (firstHit === -1 || hit < firstHit)) firstHit = hit;
         }
-        const fileStat = await stat(docPath);
         results.push({
-          path: match.documentPath,
-          category: match.category || classifyPath(match.documentPath),
+          path: target.normalized,
+          category: match.category || classifyPath(target.normalized),
           type: extractTypeFromFrontmatter(content),
           excerpt: extractExcerpt(content, firstHit),
           score: match.score,
