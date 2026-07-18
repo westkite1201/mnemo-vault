@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,17 +19,10 @@ const skillNames = [
   "restore-history",
   "vault-manager",
 ];
-const helperExecutableNames = [
-  "codex-history.mjs",
-  "codex-hooks.mjs",
-  "obsidian-app-preflight.mjs",
-  "obsidian-git-setup.mjs",
-  "setup-vault.mjs",
-  "transcript-preextract.mjs",
-  "vault-ops.mjs",
-];
+const helperExecutableNames = (await readdir(join(pluginPath, "scripts"))).filter((name) => name.endsWith(".mjs")).sort();
 const helperExecutablePattern = new RegExp(`\\b(${helperExecutableNames.map(escapeRegex).join("|")})\\b`);
 const scriptPathPattern = /scripts\/([A-Za-z0-9_-]+\.mjs)\b/;
+const bareExecutablePattern = /\b([A-Za-z0-9_-]+\.mjs)\b/;
 const exactAllowedToolsLine = "allowed-tools: Bash, Read, AskUserQuestion";
 const skillRootAssignment = 'MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"';
 
@@ -37,7 +30,7 @@ function assertInstructionsUseInstalledHelperPath(document, documentPath) {
   const instruction = /\b(?:run|offer|require|use|apply|attach|check|validate|scan|restore)\b/i;
   for (const [index, line] of document.split("\n").entries()) {
     const scriptPathMatch = line.match(scriptPathPattern);
-    const helperMatch = scriptPathMatch || line.match(helperExecutablePattern);
+    const helperMatch = scriptPathMatch || line.match(helperExecutablePattern) || line.match(bareExecutablePattern);
     if (!helperMatch) continue;
     const helperName = helperMatch[1];
     const startsDirectHelper = line.trimStart().startsWith(`./scripts/${helperName}`);
@@ -187,12 +180,20 @@ test("helper instruction contract rejects non-installed helper invocation forms"
     "Run vault-ops.mjs vault health-check.",
     "./scripts/vault-ops.mjs vault list",
     'node "./scripts/unlisted-helper.mjs" check',
+    "Run unlisted-helper.mjs check",
     `${valid}\nRun vault-ops.mjs vault health-check.`,
   ]) {
     assert.throws(() => assertInstructionsUseInstalledHelperPath(invalid, "fixture"), /must use node/);
   }
 
   assert.doesNotThrow(() => assertInstructionsUseInstalledHelperPath("The vault-ops.mjs helper is bundled.", "fixture"));
+});
+
+test("helper instruction contract recognizes every bundled helper", () => {
+  assert.throws(
+    () => assertInstructionsUseInstalledHelperPath("Run hook-preview.mjs check", "fixture"),
+    /must use node/
+  );
 });
 
 test("Claude setup delegates setup mutations to the common helper", async () => {
