@@ -9,6 +9,22 @@ Use this skill when the user explicitly wants to save, record, or summarize the
 current session into the Obsidian vault. Also use it proactively when a
 high-signal durable decision should be captured before context is lost.
 
+## Installed Plugin Root
+
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-session-save/SKILL.md` from that locator. In the same Bash
+shell immediately before each helper command, assign:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
 ## Contract
 
 - Mutating use requires a resolved vault with `setup-state.status == "complete"`.
@@ -30,7 +46,8 @@ high-signal durable decision should be captured before context is lost.
 ## Helper
 
 ```bash
-node scripts/vault-ops.mjs session-save \
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" session-save \
   --topic "<topic>" \
   --detail "<summary>" \
   --category "세션기록" \

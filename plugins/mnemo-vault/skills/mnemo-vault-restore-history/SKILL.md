@@ -9,6 +9,22 @@ Use this skill when the user wants to restore past Codex CLI session history,
 migrate existing session transcripts, or import historical coding sessions into
 the Obsidian vault as structured knowledge documents.
 
+## Installed Plugin Root
+
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-restore-history/SKILL.md` from that locator. In the same
+Bash shell immediately before each helper command, assign:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
 ## Contract
 
 - Mutating use requires a resolved vault with `setup-state.status == "complete"`.
@@ -26,11 +42,13 @@ helpers:
 
 ```bash
 # Step 1: Build session catalog (pre-extracts metadata, zero LLM tokens)
-node scripts/transcript-preextract.mjs scan --vault <path> --source codex \
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/transcript-preextract.mjs" scan --vault <path> --source codex \
   [--cwd <path>] [--recent <N>] [--from <date>] [--to <date>]
 
 # Step 2: Restore Codex sessions to vault (also updates catalog)
-node scripts/codex-history.mjs restore --vault <path> \
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" restore --vault <path> \
   --update-catalog \
   [--cwd <path>] [--recent <N>] [--from <date>] [--to <date>]
 ```
@@ -69,9 +87,10 @@ The helper automatically detects the Codex session directory:
    4. 직접 입력
    ```
 
-2. Run `transcript-preextract.mjs scan` to build the session catalog:
+2. In the same Bash shell, assign the installed root and run the catalog scan:
    ```bash
-   node scripts/transcript-preextract.mjs scan --source codex --vault <path> [scope flags]
+   MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+   node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/transcript-preextract.mjs" scan --source codex --vault <path> [scope flags]
    ```
    This creates `.mnemo-vault/session-catalog.json` with pre-extracted metadata.
 
@@ -91,7 +110,12 @@ The helper automatically detects the Codex session directory:
    4. 직접 입력
    ```
 
-5. Run `codex-history.mjs restore --update-catalog` with the confirmed scope.
+5. In the same Bash shell, assign the installed root and run the confirmed
+   restore scope:
+   ```bash
+   MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+   node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" restore --update-catalog [scope flags]
+   ```
    The `--update-catalog` flag updates `session-catalog.json` with
    `documentGenerated: true` for each restored session.
 

@@ -10,6 +10,22 @@ project. This is deeper than the lightweight `프로젝트 개요.md` generated 
 hooks: it should become the stable architecture and navigation guide future
 agents can recall before making large changes.
 
+## Installed Plugin Root
+
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-codebase-research/SKILL.md` from that locator. In the same
+Bash shell immediately before each helper command, assign:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
 ## Contract
 
 - Run after mnemo-vault setup has completed.
@@ -27,7 +43,8 @@ agents can recall before making large changes.
 1. Check vault health:
 
 ```bash
-node scripts/vault-ops.mjs vault health-check
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
 ```
 
 2. Inspect the repository with focused reads:
@@ -51,7 +68,8 @@ entrypoints relevant to the project.
 4. Save the research through the helper:
 
 ```bash
-node scripts/vault-ops.mjs codebase-research \
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" codebase-research \
   --project-root "<current project root>" \
   --detail-file "<temporary research notes file>"
 ```

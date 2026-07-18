@@ -9,6 +9,22 @@ Use this skill before PR, ship, merge, or deploy workflows. The goal is to make
 release boundaries memorable: what changed, what was tested, what risks remain,
 and which branch/base the agent was about to publish.
 
+## Installed Plugin Root
+
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-pr-checkpoint/SKILL.md` from that locator. In the same
+Bash shell immediately before each helper command, assign:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
 ## Contract
 
 - Run this before `gh pr create`, merge, deploy, or any "ship it" workflow.
@@ -24,7 +40,8 @@ and which branch/base the agent was about to publish.
 1. Run a vault health check:
 
 ```bash
-node scripts/vault-ops.mjs vault health-check
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
 ```
 
 2. Infer the PR title, base branch, test/check summary, unresolved risks, and
@@ -33,7 +50,8 @@ node scripts/vault-ops.mjs vault health-check
 3. Save the checkpoint:
 
 ```bash
-node scripts/vault-ops.mjs pr-checkpoint \
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" pr-checkpoint \
   --project-root "<current project root>" \
   --title "<PR title or branch summary>" \
   --base "<target base branch>" \

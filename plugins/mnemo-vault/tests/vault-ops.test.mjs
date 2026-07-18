@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 
-const scriptPath = join(process.cwd(), "plugins/mnemo-vault/scripts/vault-ops.mjs");
+const pluginPath = join(process.cwd(), "plugins/mnemo-vault");
+const scriptPath = join(pluginPath, "scripts/vault-ops.mjs");
 
 async function makeFixture() {
   const root = await mkdtemp(join(tmpdir(), "omob-vault-ops-test-"));
@@ -55,8 +56,8 @@ async function makeFixture() {
   };
 }
 
-function runVaultOps(vaultPath, args, extraEnv = {}) {
-  const result = spawnSync(process.execPath, [scriptPath, ...args], {
+function runVaultOps(vaultPath, args, extraEnv = {}, executablePath = scriptPath) {
+  const result = spawnSync(process.execPath, [executablePath, ...args], {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -68,6 +69,44 @@ function runVaultOps(vaultPath, args, extraEnv = {}) {
   return {
     result,
     output: result.stdout ? JSON.parse(result.stdout) : null,
+  };
+}
+
+async function writeCatalogEntry(vaultPath, documentPath) {
+  await writeFile(
+    join(vaultPath, ".mnemo-vault", "session-catalog.json"),
+    `${JSON.stringify({
+      sessions: [
+        {
+          id: "catalog-session",
+          source: "codex",
+          sourceFile: "sessions/catalog-session.jsonl",
+          date: "2026-07-18",
+          startTime: "10:00:00",
+          firstUserMessage: "Catalog safety query",
+          toolsUsed: [],
+          filesModified: [],
+          errorSignalCount: 0,
+          documentGenerated: true,
+          documentPath,
+          topic: "Catalog safety query",
+          category: "세션기록",
+        },
+      ],
+    })}\n`,
+    "utf8"
+  );
+}
+
+async function makePluginWithoutRedactionPolicy() {
+  const root = await mkdtemp(join(tmpdir(), "omob-vault-ops-no-policy-"));
+  const installedPluginPath = join(root, "installed", "mnemo-vault");
+  await cp(pluginPath, installedPluginPath, { recursive: true });
+  await rm(join(installedPluginPath, "config", "redaction-rules.json"));
+  return {
+    root,
+    scriptPath: join(installedPluginPath, "scripts", "vault-ops.mjs"),
+    cleanup: async () => rm(root, { recursive: true, force: true }),
   };
 }
 
@@ -168,6 +207,61 @@ test("recall returns relevant excerpts from managed markdown files", async () =>
   }
 });
 
+test("recall does not expand a catalog document path that traverses outside the vault", async () => {
+  const fixture = await makeFixture();
+  const outsidePath = join(fixture.root, "..", `${basename(fixture.root)}-outside.md`);
+  try {
+    await writeFile(outsidePath, "OUTSIDE_CATALOG_SECRET", "utf8");
+    await writeCatalogEntry(fixture.vaultPath, `../../${basename(outsidePath)}`);
+
+    const run = runVaultOps(fixture.vaultPath, ["recall", "--query", "Catalog safety"]);
+
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.results[0].source, "catalog-only");
+    assert.doesNotMatch(JSON.stringify(run.output), /OUTSIDE_CATALOG_SECRET/);
+  } finally {
+    await rm(outsidePath, { force: true });
+    await fixture.cleanup();
+  }
+});
+
+test("recall does not expand a catalog document symlink that points outside the vault", async () => {
+  const fixture = await makeFixture();
+  try {
+    const outsidePath = join(fixture.root, "outside.md");
+    const linkPath = join(fixture.vaultPath, "Demo_Project", "API", "outside-link.md");
+    await writeFile(outsidePath, "SYMLINK_CATALOG_SECRET", "utf8");
+    await symlink(outsidePath, linkPath);
+    await writeCatalogEntry(fixture.vaultPath, "Demo_Project/API/outside-link.md");
+
+    const run = runVaultOps(fixture.vaultPath, ["recall", "--query", "Catalog safety"]);
+
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.results[0].source, "catalog-only");
+    assert.doesNotMatch(JSON.stringify(run.output), /SYMLINK_CATALOG_SECRET/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("recall expands an in-vault markdown catalog document", async () => {
+  const fixture = await makeFixture();
+  try {
+    const documentPath = "Demo_Project/API/detail.md";
+    await writeFile(join(fixture.vaultPath, documentPath), "# Detail\nNormal expanded body\n", "utf8");
+    await writeCatalogEntry(fixture.vaultPath, documentPath);
+
+    const run = runVaultOps(fixture.vaultPath, ["recall", "--query", "Catalog safety"]);
+
+    assert.equal(run.result.status, 0);
+    assert.equal(run.output.results[0].source, "catalog+document");
+    assert.equal(run.output.results[0].path, documentPath);
+    assert.match(run.output.results[0].excerpt, /Normal expanded body/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("session-save creates a collision-suffixed note and skips commit when unrelated git changes exist", async () => {
   const fixture = await makeFixture();
   try {
@@ -238,6 +332,35 @@ test("session-save auto-bootstraps the inferred project when a vault root has mu
     assert.match(note, /Use the purchase justification workflow/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("persistence actions do not bootstrap a vault when the redaction policy is unavailable", async () => {
+  const plugin = await makePluginWithoutRedactionPolicy();
+  const cases = [
+    ["session-save", ["--topic", "No Policy", "--detail", "Do not write.", "--no-evidence"]],
+    ["pr-checkpoint", ["--title", "No Policy"]],
+    ["codebase-research", []],
+  ];
+  try {
+    for (const [action, actionArgs] of cases) {
+      const vaultPath = join(plugin.root, "vaults", action);
+      const projectRoot = join(plugin.root, "projects", action);
+      await mkdir(vaultPath, { recursive: true });
+      await mkdir(projectRoot, { recursive: true });
+
+      const run = runVaultOps(
+        vaultPath,
+        [action, ...actionArgs, "--project-root", projectRoot],
+        {},
+        plugin.scriptPath
+      );
+
+      assert.notEqual(run.result.status, 0, `${action} must fail when the bundled policy is missing`);
+      assert.deepEqual(await readdir(vaultPath), [], `${action} must not bootstrap or write into the vault`);
+    }
+  } finally {
+    await plugin.cleanup();
   }
 });
 

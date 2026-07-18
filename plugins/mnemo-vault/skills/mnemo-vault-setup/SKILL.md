@@ -45,20 +45,44 @@ or prepare Obsidian Git integration.
 - Do not depend on repository root scripts, root `bin/`, or legacy Claude-only
   environment variables.
 
-## Helper Scripts
+## Installed Plugin Root
 
-Resolve the plugin directory from this skill location, then use plugin-local
-helpers:
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-setup/SKILL.md` from that locator. In the same Bash shell
+immediately before each helper command, assign:
 
 ```bash
-node scripts/obsidian-app-preflight.mjs check
-node scripts/setup-vault.mjs dry-run --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs apply --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs attach --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
-node scripts/setup-vault.mjs validate --vault "<path>"
-node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<repo>" --vault "<path>"
-node scripts/codex-hooks.mjs apply --mode repo-local --repo-root "<repo>" --vault "<path>"
-node scripts/obsidian-git-setup.mjs check "<path>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
+## Helper Scripts
+
+Use plugin-local helpers by repeating the assignment immediately before each
+command:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/obsidian-app-preflight.mjs" check
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" apply --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" attach --preflight-json "<json-or-file>" --vault "<obsidian-vault-root>" --project-name "<name>" --domain "<domain-a>" --domain "<domain-b>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" validate --vault "<path>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root "<repo>" --vault "<path>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" apply --mode repo-local --repo-root "<repo>" --vault "<path>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/obsidian-git-setup.mjs" check "<path>"
 ```
 
 Only add `--create-config-pointer`, `--git init`, Obsidian Git `apply`, package
@@ -128,8 +152,8 @@ Guidance by question type:
    - If running in a container, never install a desktop app. Ask whether to
      continue and install Obsidian on the desktop host later.
    - In WSL, only use the Windows host check/install path after approval.
-   - Preserve the successful preflight JSON and pass it to
-     `setup-vault.mjs --preflight-json ...` so setup-state records the real
+   - Preserve the successful preflight JSON and pass it to the selected
+     root-assigned setup command below so setup-state records the real
      preflight outcome.
 
 2. Interview the user.
@@ -151,14 +175,22 @@ Guidance by question type:
    - Regenerate if the user asks for changes.
 
 4. Dry run.
-   - Run `setup-vault.mjs dry-run --preflight-json "<saved-json-or-file>"`.
+   - In the same Bash shell, assign the installed root and run:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run --preflight-json "<saved-json-or-file>"
+     ```
    - Present planned artifacts and approvals still required.
    - If resolver completion is missing, prefer the official repo-local Codex
      hooks step later in this flow instead of asking beginners to configure
      `OBSIDIAN_VAULT` or a global config pointer first.
 
 5. Apply after approval.
-   - Run `setup-vault.mjs apply --preflight-json "<saved-json-or-file>"`.
+   - In the same Bash shell, assign the installed root and run:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" apply --preflight-json "<saved-json-or-file>"
+     ```
    - Add `--create-config-pointer` only if the user approved that pointer.
    - Add `--git init` only if the user approved git initialization.
    - Do not add `--git init` if preflight reported `git.status != "usable"`.
@@ -180,8 +212,17 @@ Guidance by question type:
      commands or offer safe/manual fallback.
 
 7. Validate.
-   - Run `setup-vault.mjs validate`.
-   - If Obsidian Git was applied, run `obsidian-git-setup.mjs validate`.
+   - In the same Bash shell, assign the installed root and run:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" validate
+     ```
+   - If Obsidian Git was applied, assign the installed root again in the same
+     Bash shell and run:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/obsidian-git-setup.mjs" validate
+     ```
    - Report project name, vault path, resolver source, setup-state status,
      Obsidian Git status, and remaining manual actions.
 
@@ -199,10 +240,16 @@ Guidance by question type:
    - For `repo-local`, run from the user's project directory or pass that
      directory with `--repo-root`; the helper normalizes it to the Git worktree
      root:
-     `node scripts/codex-hooks.mjs plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"`
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root "<project-directory>" --vault "<obsidian-vault-root>/Projects/<project>"
+     ```
    - For `user-global`, recommend auto-project mode when the user has many
      Conductor workspaces:
-     `node scripts/codex-hooks.mjs plan --mode user-global --vault "<obsidian-vault-root>" --auto-projects"`
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-hooks.mjs" plan --mode user-global --vault "<obsidian-vault-root>" --auto-projects
+     ```
    - Explain that `user-global --auto-projects` installs one computer-level
      hook dispatcher under `~/.codex/` and resolves each Git repo to
      `Projects/<repo-name>`, creating that project folder on first use when it
@@ -223,12 +270,20 @@ Guidance by question type:
      project's `.codex/` settings in Codex, start a new Codex session from the
      project directory, then ask `Show me the vault health check.`
    - Apply only after explicit approval.
-   - After apply, run `setup-vault.mjs validate --vault "<obsidian-vault-root>"` again
-     and report the `codexHooks` status.
+   - After apply, assign the installed root in the same Bash shell and run:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" validate --vault "<obsidian-vault-root>"
+     ```
+     Then report the `codexHooks` status.
 
 9. Optional History Restore (non-blocking).
-   - After validation, check if Codex session data exists by running:
-     `node scripts/codex-history.mjs scan --cwd "<current-working-dir>"`
+   - After validation, assign the installed root in the same Bash shell and
+     check if Codex session data exists:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" scan --cwd "<current-working-dir>"
+     ```
    - If sessions are found, offer restore using the four-choice interaction mode:
      ```text
      Codex 세션 기록 N개를 발견했습니다. 볼트에 복원할까요?
@@ -239,26 +294,35 @@ Guidance by question type:
      3. 건너뛰기
      4. 직접 입력
      ```
-   - If user approves, run:
-     `node scripts/codex-history.mjs restore --vault "<obsidian-vault-root>" --cwd "<current-working-dir>"`
+   - If user approves, assign the installed root in the same Bash shell and
+     run:
+     ```bash
+     MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+     node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/codex-history.mjs" restore --vault "<obsidian-vault-root>" --cwd "<current-working-dir>"
+     ```
    - Report the result (number restored, number skipped, git commit status).
    - If any error occurs, print a warning and continue to the success message.
    - This entire step is non-blocking: failures do not affect setup status.
 
 ## Re-Run Behavior
 
-- If setup state is missing and the vault already exists, offer
-  `setup-vault.mjs attach --preflight-json "<saved-json-or-file>"` only for a
+- If setup state is missing and the vault already exists, offer this
+  root-assigned attach command only for a
   compatible no-overwrite attach. If the vault already has conflicting managed
   files or a stray `.mnemo-vault` directory, explain that manual cleanup or a
   fresh vault path is required before attach.
+  ```bash
+  MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+  node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" attach --preflight-json "<saved-json-or-file>"
+  ```
 - If setup state is `in_progress` or `failed`, offer resume.
 - If managed artifacts are missing, run reconcile dry-run first.
 - Deletions, moves, overwrites, shell profile mutation, and `.obsidian` changes
   require a diff/dry-run and separate approval.
 - Codex hooks installation and changes to `.codex/config.toml`,
   `.codex/hooks.json`, `.codex/hooks/`, or `.codex/mnemo-vault.local.json`
-  require `codex-hooks.mjs plan` output and separate approval.
+  require plan output from the root-assigned Codex-hooks command in Helper
+  Scripts and separate approval.
 
 ## Output Style
 

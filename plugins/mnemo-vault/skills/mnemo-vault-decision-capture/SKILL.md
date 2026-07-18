@@ -9,6 +9,22 @@ Use this skill immediately when the session reaches a durable decision worth
 remembering. This is for "save it while the context is still fresh", not only at
 session end.
 
+## Installed Plugin Root
+
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-decision-capture/SKILL.md` from that locator. In the same
+Bash shell immediately before each helper command, assign:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
 ## Decision Threshold
 
 Capture the decision when at least one is true:
@@ -34,7 +50,8 @@ tweaks, temporary debugging moves, or obvious implementation details.
 ## Helper
 
 ```bash
-node scripts/vault-ops.mjs session-save \
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" session-save \
   --topic "<decision title>" \
   --detail "<decision, context, alternatives, rationale, risks>" \
   --category "의사결정" \

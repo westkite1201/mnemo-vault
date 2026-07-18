@@ -2,7 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { loadBundledRedactor, redactJsonValue } from "./redaction.mjs";
+import { readSafeCatalogMarkdown } from "./safe-catalog-read.mjs";
 import {
   basenameWithoutExtension,
   catalogPath,
@@ -20,7 +21,6 @@ import {
 } from "./vault-core.mjs";
 
 const args = parseArgs(process.argv.slice(2));
-const scriptDir = dirname(fileURLToPath(import.meta.url));
 const CODEBASE_RESEARCH_SCHEMA = "mnemo-vault/codebase-research/v1";
 const CODEBASE_RESEARCH_MARKER = "Managed by mnemo-vault codebase-research";
 const CODEBASE_SCAN_FILE_LIMIT = 2500;
@@ -264,6 +264,7 @@ async function recall() {
 }
 
 async function sessionSave() {
+  const redactor = await loadBundledRedactor();
   const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
@@ -281,7 +282,6 @@ async function sessionSave() {
     ...autoRelated,
   ]);
 
-  const redactor = await loadRedactor();
   const noteInput = redactSessionInput(redactor, {
     title,
     topic,
@@ -336,6 +336,7 @@ async function sessionSave() {
 }
 
 async function prCheckpoint() {
+  const redactor = await loadBundledRedactor();
   const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
@@ -357,7 +358,6 @@ async function prCheckpoint() {
     ...(await searchRelatedDocs(vault.vaultPath, topic, checkpointTags)),
   ]);
   const evidence = args.includeEvidence ? collectProjectEvidence(args.projectRoot) : emptyEvidence();
-  const redactor = await loadRedactor();
   const noteInput = redactSessionInput(redactor, {
     title: topic,
     topic,
@@ -423,13 +423,13 @@ async function prCheckpoint() {
 }
 
 async function codebaseResearch() {
+  const redactor = await loadBundledRedactor();
   const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
   const projectRoot = resolve(args.projectRoot || process.env.MNEMO_VAULT_PROJECT_ROOT || process.env.PWD || process.cwd());
   const rawResearchNotes = await resolveTextInput(args.detail, args.detailFile);
   const research = await buildCodebaseResearch(projectRoot, rawResearchNotes);
-  const redactor = await loadRedactor();
   const redactedResearch = redactJsonValue(redactor, research);
   redactedResearch.redaction = redactor.summary();
 
@@ -1274,15 +1274,6 @@ async function ensureCodebaseResearchManagedArtifacts(vault, artifacts) {
   return true;
 }
 
-function redactJsonValue(redactor, value) {
-  if (typeof value === "string") return redactor.apply(value);
-  if (Array.isArray(value)) return value.map((item) => redactJsonValue(redactor, item));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, redactJsonValue(redactor, nested)]));
-  }
-  return value;
-}
-
 // ---------------------------------------------------------------------------
 // Catalog helpers
 // ---------------------------------------------------------------------------
@@ -1331,9 +1322,9 @@ async function expandCatalogMatches(vaultPath, catalogMatches, keywords) {
   for (const match of catalogMatches) {
     if (match.documentGenerated && match.documentPath) {
       // Read the actual document for full excerpt
-      const docPath = join(vaultPath, match.documentPath.replace(/\\/g, "/"));
       try {
-        const content = await readFile(docPath, "utf8");
+        const safeDocument = await readSafeCatalogMarkdown(vaultPath, match.documentPath);
+        const { normalized, content, fileStat } = safeDocument;
         const lowerContent = content.toLowerCase();
         let firstHit = -1;
         for (const kw of keywords) {
@@ -1341,10 +1332,9 @@ async function expandCatalogMatches(vaultPath, catalogMatches, keywords) {
           const hit = lowerContent.indexOf(kw);
           if (hit >= 0 && (firstHit === -1 || hit < firstHit)) firstHit = hit;
         }
-        const fileStat = await stat(docPath);
         results.push({
-          path: match.documentPath,
-          category: match.category || classifyPath(match.documentPath),
+          path: normalized,
+          category: match.category || classifyPath(normalized),
           type: extractTypeFromFrontmatter(content),
           excerpt: extractExcerpt(content, firstHit),
           score: match.score,
@@ -1659,78 +1649,6 @@ async function collectChildMarkdownCounts(rootDir) {
 async function resolveTextInput(text, filePath) {
   if (filePath) return await readFile(filePath, "utf8");
   return text || "";
-}
-
-async function loadRedactor() {
-  const candidatePaths = uniqueValues([
-    join(scriptDir, "..", "config", "redaction-rules.json"),
-    join(scriptDir, "..", "..", "..", "config", "redaction-rules.json"),
-    process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, "config", "redaction-rules.json") : "",
-  ].filter(Boolean));
-  for (const rulesPath of candidatePaths) {
-    if (!(await pathExists(rulesPath))) continue;
-    try {
-      const parsed = JSON.parse(await readFile(rulesPath, "utf8"));
-      return createRedactor(parsed.rules || [], rulesPath);
-    } catch {
-      return createRedactor([], rulesPath, "invalid redaction rules json");
-    }
-  }
-  return createRedactor([], "", "redaction rules not found");
-}
-
-function createRedactor(rules, rulesPath = "", warning = "") {
-  const compiled = [];
-  const stats = {
-    rulesPath,
-    warning,
-    redactedCount: 0,
-    redactedCategories: new Set(),
-    redactionSkipped: 0,
-    appliedRules: new Map(),
-  };
-
-  for (const rule of rules) {
-    try {
-      compiled.push({
-        ...rule,
-        regex: new RegExp(rule.pattern, "g"),
-        shouldApply: rule.auto_apply === true,
-      });
-    } catch {
-      stats.redactionSkipped += 1;
-    }
-  }
-
-  return {
-    apply(value) {
-      let text = String(value || "");
-      for (const rule of compiled) {
-        const matches = text.match(rule.regex);
-        if (!matches || matches.length === 0) continue;
-        if (!rule.shouldApply) {
-          stats.redactionSkipped += matches.length;
-          continue;
-        }
-        text = text.replace(rule.regex, rule.mask || `<REDACTED:${rule.id || "secret"}>`);
-        stats.redactedCount += matches.length;
-        if (rule.category) stats.redactedCategories.add(rule.category);
-        const key = rule.id || rule.category || "unknown";
-        stats.appliedRules.set(key, (stats.appliedRules.get(key) || 0) + matches.length);
-      }
-      return text;
-    },
-    summary() {
-      return {
-        rulesPath: stats.rulesPath,
-        warning: stats.warning,
-        redactedCount: stats.redactedCount,
-        redactedCategories: [...stats.redactedCategories].sort(),
-        redactionSkipped: stats.redactionSkipped,
-        appliedRules: [...stats.appliedRules.entries()].map(([ruleId, count]) => ({ ruleId, count })),
-      };
-    },
-  };
 }
 
 function redactSessionInput(redactor, input) {

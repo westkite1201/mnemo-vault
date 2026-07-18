@@ -9,6 +9,22 @@ Use this skill when the user wants to inspect the vault structure, add a new
 document, organize root-level loose markdown files into `작업기록/세션기록`,
 or run a vault health check.
 
+## Installed Plugin Root
+
+Before every helper execution, read the absolute filesystem locator of this
+installed `SKILL.md` from skill context. Derive the plugin root by removing
+`/skills/mnemo-vault-vault-manager/SKILL.md` from that locator. In the same
+Bash shell immediately before each helper command, assign:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+```
+
+The placeholder tells Codex to substitute the absolute installed path received
+for this skill; it is never a literal command for the user. Do not assume the
+variable is inherited. Plain `node scripts/...`, relative `./scripts/...`, and
+an unset variable are invalid; do not search for a fallback under `CODEX_HOME`.
+
 ## Contract
 
 - `list` and `health-check` may run with an attached or incomplete vault if the
@@ -27,11 +43,16 @@ or run a vault health check.
 ## Helpers
 
 ```bash
-node scripts/vault-ops.mjs vault list
-node scripts/vault-ops.mjs vault add --title "<title>" --body "<body>" --relative-dir "<safe dir>"
-node scripts/vault-ops.mjs vault organize-plan
-node scripts/vault-ops.mjs vault organize-apply --plan-token "<token>" --move "old.md:작업기록/세션기록/old.md"
-node scripts/vault-ops.mjs vault health-check
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault list
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault add --title "<title>" --body "<body>" --relative-dir "<safe dir>"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault organize-plan
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault organize-apply --plan-token "<token>" --move "old.md:작업기록/세션기록/old.md"
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
 ```
 
 ## Expected Flow
