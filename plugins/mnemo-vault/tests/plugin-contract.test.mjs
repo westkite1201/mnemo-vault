@@ -26,6 +26,8 @@ const bareExecutablePattern = /\b([A-Za-z0-9_-]+\.mjs)\b/;
 const exactAllowedToolsLine = "allowed-tools: Bash, Read, AskUserQuestion";
 const skillRootAssignment = 'MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"';
 const claudeHelperPrefix = 'node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/';
+const claudePluginRootAssignment =
+  'CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"';
 
 function assertInstructionsUseInstalledHelperPath(document, documentPath) {
   const instruction = /\b(?:run|offer|require|use|apply|attach|check|validate|scan|restore)\b/i;
@@ -48,19 +50,44 @@ function assertInstructionsUseInstalledHelperPath(document, documentPath) {
 function assertClaudeSetupHelperFences(document) {
   const bashFence = /^```(?:bash|sh)\n([\s\S]*?)^```$/gm;
   for (const match of document.matchAll(bashFence)) {
+    const assignedVariables = new Set();
+    let helperInvocations = 0;
     for (const line of match[1].split("\n")) {
       if (!line.trim() || line.trimStart().startsWith("#")) continue;
+      const assignment = line.match(/^([A-Z][A-Z0-9_]*)=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/);
+      if (assignment) {
+        assert.ok(!assignedVariables.has(assignment[1]), `commands/setup.md assigns ${assignment[1]} more than once in one shell`);
+        assignedVariables.add(assignment[1]);
+        if (assignment[1] === "CLAUDE_PLUGIN_ROOT") {
+          assert.equal(line, claudePluginRootAssignment, "commands/setup.md must derive CLAUDE_PLUGIN_ROOT locally in every helper shell");
+        }
+        continue;
+      }
+
       const helper = line.match(
         new RegExp(`^${escapeRegex(claudeHelperPrefix)}([A-Za-z0-9_-]+\\.mjs)"(?:\\s|$)`)
       );
       assert.ok(helper, `commands/setup.md code fence permits only direct Claude-root helper commands: ${line}`);
       assert.ok(helperExecutableNames.includes(helper[1]), `commands/setup.md references an unbundled helper: ${helper[1]}`);
+      helperInvocations += 1;
       assert.doesNotMatch(
         line,
         /[;|&`<>]|\$\(/,
         `commands/setup.md code fence must not chain, redirect, or substitute a helper command: ${line}`
       );
+      for (const variableMatch of line.matchAll(/\$(?:\{([A-Z][A-Z0-9_]*)\}|([A-Z][A-Z0-9_]*))/g)) {
+        const variableName = variableMatch[1] || variableMatch[2];
+        assert.ok(
+          assignedVariables.has(variableName),
+          `commands/setup.md helper command must not reference an earlier shell variable: ${variableName}`
+        );
+      }
     }
+    assert.equal(helperInvocations, 1, "commands/setup.md code fences must contain exactly one helper invocation");
+    assert.ok(
+      assignedVariables.has("CLAUDE_PLUGIN_ROOT"),
+      "commands/setup.md helper commands must derive CLAUDE_PLUGIN_ROOT in the same shell"
+    );
   }
 }
 
@@ -221,10 +248,11 @@ test("helper instruction contract recognizes every bundled helper", () => {
 
 test("Claude setup delegates setup mutations to the common helper", async () => {
   const command = await readFile(join(repositoryRoot, "commands", "setup.md"), "utf8");
-  assert.match(command, /node "\$\{CLAUDE_PLUGIN_ROOT\}\/plugins\/mnemo-vault\/scripts\//);
+  assert.match(command, new RegExp(`^${escapeRegex(claudePluginRootAssignment)}$`, "m"));
   assertSetupCommandContract(command);
   assert.match(command, /setup-vault\.mjs"? dry-run/);
   assert.match(command, /setup-vault\.mjs"? (?:apply|attach)/);
+  assert.match(command, /AskUserQuestion/);
   assert.doesNotMatch(command, /mkdir -p "\$VAULT"/);
   assert.doesNotMatch(command, /git init -b main/);
   assert.doesNotMatch(command, /\[Environment\]::SetEnvironmentVariable/);
@@ -276,6 +304,7 @@ test("setup command contract rejects direct mutations without rejecting safety d
   const helperOnly = [
     exactAllowedToolsLine,
     "```bash",
+    claudePluginRootAssignment,
     'node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" dry-run',
     "```",
   ].join("\n");
@@ -308,4 +337,27 @@ test("setup command contract rejects helpers that depend on a prior shell", () =
     "```",
   ].join("\n");
   assert.throws(() => assertSetupCommandContract(separateShellRoot));
+});
+
+test("setup command contract isolates helper phases and input values", () => {
+  const planAndApplyInOneFence = [
+    exactAllowedToolsLine,
+    "```bash",
+    claudePluginRootAssignment,
+    'PROJECT_ROOT="/absolute/path/to/project"',
+    'VAULT="/absolute/path/to/vault"',
+    `${claudeHelperPrefix}codex-hooks.mjs" plan --mode "repo-local" --repo-root "$PROJECT_ROOT" --vault "$VAULT"`,
+    `${claudeHelperPrefix}codex-hooks.mjs" apply --mode "repo-local" --repo-root "$PROJECT_ROOT" --vault "$VAULT"`,
+    "```",
+  ].join("\n");
+  assert.throws(() => assertSetupCommandContract(planAndApplyInOneFence), /exactly one helper invocation/);
+
+  const priorShellInput = [
+    exactAllowedToolsLine,
+    "```bash",
+    claudePluginRootAssignment,
+    `${claudeHelperPrefix}setup-vault.mjs" dry-run --vault "$VAULT"`,
+    "```",
+  ].join("\n");
+  assert.throws(() => assertSetupCommandContract(priorShellInput), /must not reference an earlier shell variable/);
 });

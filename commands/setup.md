@@ -22,6 +22,7 @@ approved helper options.
 Run the packaged preflight helper and present its JSON in plain language:
 
 ```bash
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
 node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-app-preflight.mjs" check
 ```
 
@@ -35,6 +36,7 @@ node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-app-preflight.m
   and offer to continue without setup options that need it.
 
 ```bash
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
 node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-app-preflight.mjs" install
 ```
 
@@ -68,11 +70,16 @@ least two knowledge domains. Confirm the vault path as well.
 
 ## 3. Preview, Approval, and Setup
 
-Run the preview command with the confirmed inputs. Preserve the returned
-preflight JSON and use the same inputs for the selected operation.
+Run the preview command with the confirmed inputs. In every command below,
+replace the quoted example values with the user's confirmed values and replace
+the JSON literal with the exact preflight JSON returned above. Each command is
+intentionally self-contained: do not rely on a variable or output preserved by
+an earlier Bash invocation. Use these exact same values for the selected
+operation.
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" dry-run --preflight-json "$PREFLIGHT_JSON" --vault "$VAULT" --project-name "$PROJECT_NAME" --description "$PROJECT_DESCRIPTION" --tech-stack "$TECH_STACK" --team "$TEAM_CONTEXT" --project-dir "$PROJECT_DIR" --domain "$DOMAIN_A" --domain "$DOMAIN_B"
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" dry-run --preflight-json '{"status":"available"}' --vault "/absolute/path/to/confirmed/vault" --project-name "Confirmed Project" --description "Confirmed project description" --tech-stack "Node.js" --team "Confirmed team context" --project-dir "Projects/Confirmed Project" --domain "Architecture" --domain "Operations"
 ```
 
 Show the planned artifacts and every approval the helper reports. Ask the user
@@ -83,20 +90,23 @@ For a new vault, use the approved apply command with exactly the preserved
 inputs:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" apply --preflight-json "$PREFLIGHT_JSON" --vault "$VAULT" --project-name "$PROJECT_NAME" --description "$PROJECT_DESCRIPTION" --tech-stack "$TECH_STACK" --team "$TEAM_CONTEXT" --project-dir "$PROJECT_DIR" --domain "$DOMAIN_A" --domain "$DOMAIN_B"
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" apply --preflight-json '{"status":"available"}' --vault "/absolute/path/to/confirmed/vault" --project-name "Confirmed Project" --description "Confirmed project description" --tech-stack "Node.js" --team "Confirmed team context" --project-dir "Projects/Confirmed Project" --domain "Architecture" --domain "Operations"
 ```
 
 For a compatible existing vault, use the approved attach command with exactly
 the same inputs:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" attach --preflight-json "$PREFLIGHT_JSON" --vault "$VAULT" --project-name "$PROJECT_NAME" --description "$PROJECT_DESCRIPTION" --tech-stack "$TECH_STACK" --team "$TEAM_CONTEXT" --project-dir "$PROJECT_DIR" --domain "$DOMAIN_A" --domain "$DOMAIN_B"
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" attach --preflight-json '{"status":"available"}' --vault "/absolute/path/to/confirmed/vault" --project-name "Confirmed Project" --description "Confirmed project description" --tech-stack "Node.js" --team "Confirmed team context" --project-dir "Projects/Confirmed Project" --domain "Architecture" --domain "Operations"
 ```
 
 Follow the selected operation with validation:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" validate --vault "$VAULT"
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" validate --vault "/absolute/path/to/confirmed/vault"
 ```
 
 Report the vault path, project path, setup status, resolver guidance, and any
@@ -110,17 +120,46 @@ helper's planned or current state; only then run its `apply` form if approved.
 For Codex hooks:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root "$PROJECT_ROOT" --vault "$VAULT"
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" apply --mode repo-local --repo-root "$PROJECT_ROOT" --vault "$VAULT"
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" validate --mode repo-local --repo-root "$PROJECT_ROOT" --vault "$VAULT"
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan --mode "repo-local" --repo-root "/absolute/path/to/confirmed/project" --vault "/absolute/path/to/confirmed/vault"
+```
+
+Show this plan, then use `AskUserQuestion` to obtain a separate explicit
+approval before running the following apply command. Do not run it merely
+because the user selected optional integrations earlier.
+
+```bash
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" apply --mode "repo-local" --repo-root "/absolute/path/to/confirmed/project" --vault "/absolute/path/to/confirmed/vault"
+```
+
+After `apply` completes, validate it in a separate invocation:
+
+```bash
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" validate --mode "repo-local" --repo-root "/absolute/path/to/confirmed/project" --vault "/absolute/path/to/confirmed/vault"
 ```
 
 For Obsidian Git:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" check "$VAULT"
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" apply "$VAULT" --preset safe
-node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" validate "$VAULT"
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" check "/absolute/path/to/confirmed/vault"
+```
+
+Show this result, then use `AskUserQuestion` to obtain separate explicit
+approval before running the following apply command:
+
+```bash
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" apply "/absolute/path/to/confirmed/vault" --preset "safe"
+```
+
+After `apply` completes, validate it in a separate invocation:
+
+```bash
+CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"
+node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" validate "/absolute/path/to/confirmed/vault"
 ```
 
 Only the packaged Codex-hooks and Obsidian-Git helpers may make their respective
