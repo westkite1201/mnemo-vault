@@ -414,3 +414,34 @@ test("setup command contract requires optional approval before apply", () => {
     /must request explicit AskUserQuestion approval for Codex hooks/
   );
 });
+
+test("operator documentation names the installed-helper and runtime safety contracts", async () => {
+  const readme = await readFile(join(pluginPath, "README.md"), "utf8");
+  const contributing = await readFile(join(repositoryRoot, "CONTRIBUTING.md"), "utf8");
+
+  assert.match(readme, /plugin-local helper/i);
+  assert.match(readme, /MNEMO_VAULT_PLUGIN_ROOT/);
+  assert.match(readme, /SKILL\.md/);
+  assert.match(readme, /CLAUDE_PLUGIN_ROOT/);
+  assert.match(readme, /fail-closed/i);
+  assert.match(readme, /managed.*complete|complete.*managed/i);
+  assert.match(readme, /traversal/i);
+  assert.match(readme, /symlink/i);
+  assert.match(readme, /regular Markdown/i);
+
+  assert.match(
+    contributing,
+    /NODE_DISABLE_COMPILE_CACHE=1 node --test --test-reporter=dot plugins\/mnemo-vault\/tests\/\*\.test\.mjs/
+  );
+  for (const script of [
+    "redaction.mjs",
+    "history-vault-guard.mjs",
+    "vault-ops.mjs",
+    "transcript-preextract.mjs",
+    "codex-history.mjs",
+  ]) {
+    assert.match(contributing, new RegExp(`node --check plugins/mnemo-vault/scripts/${escapeRegex(script)}`));
+  }
+  assert.match(contributing, /git diff --check/);
+  assert.match(contributing, /managed-vault, redaction, and\s+path-containment/i);
+});

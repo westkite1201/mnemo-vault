@@ -44,6 +44,26 @@ source:
 codex plugin marketplace add /path/to/mnemo-vault
 ```
 
+### Installed Helper Contract
+
+Codex skills run plugin-local helpers from the installed plugin, never from the
+caller's current working directory. Each skill derives the absolute plugin root
+from its own installed `SKILL.md` locator, assigns
+`MNEMO_VAULT_PLUGIN_ROOT` immediately before the helper command in the same
+shell, and invokes only that root's `scripts/*.mjs` file:
+
+```bash
+MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"
+node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" vault health-check
+```
+
+Do not use cwd-relative `scripts/...` paths for installed helpers. The Claude
+`/mnemo-vault:setup` command follows the same installed-runtime boundary: every
+Bash invocation derives `CLAUDE_PLUGIN_ROOT` locally and calls the direct,
+self-contained
+`"${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/<helper>.mjs"` path. It
+does not depend on a variable assigned by an earlier Bash invocation.
+
 ## Start
 
 Ask Codex:
@@ -136,13 +156,13 @@ install official Codex hooks after vault validation.
 Recommended project-local plan:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs plan --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault/Projects/project-name
+node "/absolute/path/to/installed/mnemo-vault/scripts/codex-hooks.mjs" plan --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault/Projects/project-name
 ```
 
 Apply after explicit approval:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault/Projects/project-name
+node "/absolute/path/to/installed/mnemo-vault/scripts/codex-hooks.mjs" apply --mode repo-local --repo-root /path/to/project --vault /path/to/obsidian-vault/Projects/project-name
 ```
 
 The setup skill treats the selected path as the Obsidian vault root and stores
@@ -153,7 +173,7 @@ For Conductor users with many workspaces, install user-global auto-project
 hooks once per computer:
 
 ```bash
-node plugins/mnemo-vault/scripts/codex-hooks.mjs apply --mode user-global --vault /path/to/obsidian-vault --auto-projects
+node "/absolute/path/to/installed/mnemo-vault/scripts/codex-hooks.mjs" apply --mode user-global --vault /path/to/obsidian-vault --auto-projects
 ```
 
 With `--auto-projects`, the global hook runner infers the current Git
@@ -215,6 +235,20 @@ the mnemo-vault `SessionStart` and `Stop` entries from
 `<repo>/.codex/config.toml` only if no other hook setup uses it.
 
 ## Safety Boundaries
+
+### Runtime Persistence Safety
+
+Bundled redaction policy loading is fail-closed: if the packaged policy is
+missing, unreadable, malformed, or contains an invalid regular expression, the
+history-related write stops before it creates a catalog or restored session
+note. History cataloging and Codex session restore require the requested path
+to resolve to a managed vault with a complete setup-state; they do not fall
+back to writing into an arbitrary requested directory.
+
+When recall expands a catalog entry, it reads only a safe regular Markdown file
+inside the resolved vault. Traversal paths, non-Markdown paths, and symlinks are
+rejected for document expansion; the command can still return that entry's
+catalog-only metadata.
 
 Separate approval is required before:
 

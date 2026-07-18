@@ -41,7 +41,24 @@ Use the [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md). Critical fi
 - Match existing file style — don't introduce new conventions.
 
 ### Testing
-- For Node.js scripts: `node --check <file>.mjs` minimum.
+- For Node.js scripts: `node --check <file>.mjs` minimum. Runtime-persistence
+  changes must run the complete plugin suite from a clean Node process and the
+  affected syntax checks:
+
+  ```bash
+  NODE_DISABLE_COMPILE_CACHE=1 node --test --test-reporter=dot plugins/mnemo-vault/tests/*.test.mjs
+  node --check plugins/mnemo-vault/scripts/redaction.mjs
+  node --check plugins/mnemo-vault/scripts/history-vault-guard.mjs
+  node --check plugins/mnemo-vault/scripts/vault-ops.mjs
+  node --check plugins/mnemo-vault/scripts/transcript-preextract.mjs
+  node --check plugins/mnemo-vault/scripts/codex-history.mjs
+  git diff --check
+  ```
+
+  A history-changing contribution must cover the managed-vault, redaction, and
+  path-containment contracts. In particular, it must not restore or catalog
+  data outside a complete managed vault, persist data when bundled redaction
+  cannot load, or expand catalog documents through traversal or symlink paths.
 - For commands / skills: load with `claude --plugin-dir .` and verify the slash command appears + executes without crashing.
 - For redaction rules: add a sample to `config/redaction-rules.json` test cases and verify match.
 
