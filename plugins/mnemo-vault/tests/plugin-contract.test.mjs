@@ -113,8 +113,8 @@ function assertSetupCommandContract(document) {
   for (const [index, originalLine] of document.split("\n").entries()) {
     const line = originalLine.trim();
     if (/^(?:[-*]\s*)?(?:do not|never|avoid)\b/i.test(line)) continue;
-    const directCommand = /^(?:\$\s*)?(?:mkdir\b|touch\b|cp\b|mv\b|rm\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
-    const inlineInstruction = /\b(?:run|execute|then)\s+`?(?:mkdir\b|touch\b|cp\b|mv\b|rm\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
+    const directCommand = /^(?:\$\s*)?(?:mkdir\b|rmdir\b|touch\b|cp\b|mv\b|rm\b|unlink\b|ln\b|chmod\b|chown\b|install\b|truncate\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
+    const inlineInstruction = /\b(?:run|execute|then)\s+`?(?:mkdir\b|rmdir\b|touch\b|cp\b|mv\b|rm\b|unlink\b|ln\b|chmod\b|chown\b|install\b|truncate\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
     const shellProfileMutation = /(?:>>|>)\s*(?:~\/)?\.(?:zshrc|bashrc)\b/i;
     const nonHelperRedirection = /(?:^|\s)(?:>>|>)\s*(?!&\d|\/dev\/null\b)\S+/.test(line);
     assert.ok(
@@ -136,10 +136,10 @@ function assertOptionalIntegrationApprovalSequence(document, helperName, initial
     [initialAction, "apply", "validate"],
     `commands/setup.md must run ${helperName} as ${initialAction}, then apply, then validate`
   );
-  const approvalIndex = document.indexOf("AskUserQuestion", actions[0].index);
+  const approvalSegment = document.slice(actions[0].index, actions[1].index);
   assert.ok(
-    approvalIndex > actions[0].index && approvalIndex < actions[1].index,
-    `commands/setup.md must request separate AskUserQuestion approval between ${helperName} ${initialAction} and apply`
+    /AskUserQuestion`?\s+to obtain (?:a )?separate explicit\s+approval/i.test(approvalSegment),
+    `commands/setup.md must request integration-specific AskUserQuestion approval between ${helperName} ${initialAction} and apply`
   );
 }
 
@@ -318,6 +318,8 @@ test("setup command contract rejects direct mutations without rejecting safety d
     `${exactAllowedToolsLine}\nsed -i '' -e 's/a/b/' vault.md`,
     `${exactAllowedToolsLine}\necho value > vault.md`,
     [exactAllowedToolsLine, "```bash", "ln -s source.md vault.md", "```"].join("\n"),
+    [exactAllowedToolsLine, "```zsh", "ln -s source.md vault.md", "```"].join("\n"),
+    `${exactAllowedToolsLine}\nRun \`ln -s source.md vault.md\``,
   ]) {
     assert.throws(() => assertSetupCommandContract(mutation));
   }
@@ -392,6 +394,17 @@ test("setup command contract requires optional approval before apply", () => {
   ].join("\n");
   assert.throws(
     () => assertOptionalIntegrationApprovalSequence(approvalAfterApply, "codex-hooks.mjs", "plan"),
-    /must request separate AskUserQuestion approval/
+    /must request integration-specific AskUserQuestion approval/
+  );
+
+  const unrelatedQuestion = [
+    `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan`,
+    "AskUserQuestion about unrelated preferences",
+    `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" apply`,
+    `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" validate`,
+  ].join("\n");
+  assert.throws(
+    () => assertOptionalIntegrationApprovalSequence(unrelatedQuestion, "codex-hooks.mjs", "plan"),
+    /must request integration-specific AskUserQuestion approval/
   );
 });
