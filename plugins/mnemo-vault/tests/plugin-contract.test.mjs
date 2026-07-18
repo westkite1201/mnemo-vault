@@ -29,18 +29,35 @@ const helperExecutableNames = [
   "vault-ops.mjs",
 ];
 const helperExecutablePattern = new RegExp(`\\b(${helperExecutableNames.map(escapeRegex).join("|")})\\b`);
+const scriptPathPattern = /scripts\/([A-Za-z0-9_-]+\.mjs)\b/;
 const exactAllowedToolsLine = "allowed-tools: Bash, Read, AskUserQuestion";
+const skillRootAssignment = 'MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"';
 
 function assertInstructionsUseInstalledHelperPath(document, documentPath) {
   const instruction = /\b(?:run|offer|require|use|apply|attach|check|validate|scan|restore)\b/i;
   for (const [index, line] of document.split("\n").entries()) {
-    const helperMatch = line.match(helperExecutablePattern);
-    const startsCwdRelativeHelper = helperMatch && line.trimStart().startsWith(`./scripts/${helperMatch[1]}`);
-    if (!helperMatch || (!instruction.test(line) && !/\bnode\b/.test(line) && !startsCwdRelativeHelper)) continue;
-    const expectedPrefix = `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/${helperMatch[1]}"`;
+    const scriptPathMatch = line.match(scriptPathPattern);
+    const helperMatch = scriptPathMatch || line.match(helperExecutablePattern);
+    if (!helperMatch) continue;
+    const helperName = helperMatch[1];
+    const startsDirectHelper = line.trimStart().startsWith(`./scripts/${helperName}`);
+    if (!instruction.test(line) && !/\bnode\b/.test(line) && !startsDirectHelper) continue;
+    const expectedPrefix = `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/${helperName}"`;
     assert.ok(
       line.includes(expectedPrefix),
       `${documentPath}:${index + 1} must use ${expectedPrefix}: ${line.trim()}`
+    );
+  }
+}
+
+function assertSkillCommandsAssignInstalledRoot(document, documentPath) {
+  const lines = document.split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (!line.includes('node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/')) continue;
+    assert.equal(
+      lines[index - 1]?.trim(),
+      skillRootAssignment,
+      `${documentPath}:${index + 1} must assign MNEMO_VAULT_PLUGIN_ROOT immediately before the helper command`
     );
   }
 }
@@ -52,11 +69,12 @@ function assertSetupCommandContract(document) {
   for (const [index, originalLine] of document.split("\n").entries()) {
     const line = originalLine.trim();
     if (/^(?:[-*]\s*)?(?:do not|never|avoid)\b/i.test(line)) continue;
-    const directCommand = /^(?:\$\s*)?(?:mkdir\b|writeFile\s*\(|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
-    const inlineInstruction = /\b(?:run|execute|then)\s+`?(?:mkdir\b|writeFile\s*\(|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
+    const directCommand = /^(?:\$\s*)?(?:mkdir\b|touch\b|cp\b|mv\b|rm\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
+    const inlineInstruction = /\b(?:run|execute|then)\s+`?(?:mkdir\b|touch\b|cp\b|mv\b|rm\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
     const shellProfileMutation = /(?:>>|>)\s*(?:~\/)?\.(?:zshrc|bashrc)\b/i;
+    const nonHelperRedirection = /(?:^|\s)(?:>>|>)\s*(?!&\d|\/dev\/null\b)\S+/.test(line);
     assert.ok(
-      !directCommand.test(line) && !inlineInstruction.test(line) && !shellProfileMutation.test(line),
+      !directCommand.test(line) && !inlineInstruction.test(line) && !shellProfileMutation.test(line) && !nonHelperRedirection,
       `commands/setup.md:${index + 1} contains a direct mutation instruction: ${line}`
     );
   }
@@ -118,13 +136,44 @@ test("installed plugin helpers work independently of the caller cwd", async () =
   }
 });
 
+test("installed plugin helper works with the documented root assignment", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mnemo-vault-plugin-assignment-"));
+  try {
+    const installedPluginPath = join(root, "installed", "mnemo-vault");
+    const unrelatedCwd = join(root, "unrelated-cwd");
+    const vaultPath = await createCompleteDirectVault(root);
+    await cp(pluginPath, installedPluginPath, { recursive: true });
+    await mkdir(unrelatedCwd, { recursive: true });
+    const env = { ...process.env, OBSIDIAN_VAULT: vaultPath };
+    delete env.MNEMO_VAULT_PLUGIN_ROOT;
+
+    const result = spawnSync(
+      "/bin/sh",
+      [
+        "-c",
+        [
+          `MNEMO_VAULT_PLUGIN_ROOT="${installedPluginPath}"`,
+          'node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/vault-ops.mjs" recall --query none',
+        ].join("\n"),
+      ],
+      { cwd: unrelatedCwd, env, encoding: "utf8" }
+    );
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Codex skills resolve bundled helpers from the installed plugin root", async () => {
   for (const skillName of skillNames) {
     const skillPath = join(pluginPath, "skills", `mnemo-vault-${skillName}`, "SKILL.md");
     const skill = await readFile(skillPath, "utf8");
-    assert.doesNotMatch(skill, /node scripts\//, skillPath);
+    assert.doesNotMatch(skill, /^\s*node scripts\//m, skillPath);
     assert.match(skill, /MNEMO_VAULT_PLUGIN_ROOT\/scripts\//, skillPath);
+    assert.match(skill, new RegExp(`^${escapeRegex(skillRootAssignment)}$`, "m"), skillPath);
     assertInstructionsUseInstalledHelperPath(skill, skillPath);
+    assertSkillCommandsAssignInstalledRoot(skill, skillPath);
   }
 });
 
@@ -137,6 +186,7 @@ test("helper instruction contract rejects non-installed helper invocation forms"
     'Run node "/tmp/mnemo-vault/scripts/vault-ops.mjs" vault health-check.',
     "Run vault-ops.mjs vault health-check.",
     "./scripts/vault-ops.mjs vault list",
+    'node "./scripts/unlisted-helper.mjs" check',
     `${valid}\nRun vault-ops.mjs vault health-check.`,
   ]) {
     assert.throws(() => assertInstructionsUseInstalledHelperPath(invalid, "fixture"), /must use node/);
@@ -171,6 +221,7 @@ test("setup command contract rejects direct mutations without rejecting safety d
     "Do not run `git init`; use the packaged helper.",
     "Never write `.zshrc` or `.bashrc` directly.",
     "Avoid direct `mkdir` and `writeFile` mutations.",
+    "Do not run `touch`, `cp`, `mv`, `rm`, `tee`, or `sed -i` directly.",
   ].join("\n");
   assert.doesNotThrow(() => assertSetupCommandContract(safeDescription));
 
@@ -186,6 +237,13 @@ test("setup command contract rejects direct mutations without rejecting safety d
     `${exactAllowedToolsLine}\n[Environment]::SetEnvironmentVariable(\"OBSIDIAN_VAULT\", \"path\", \"User\")`,
     `${exactAllowedToolsLine}\nexport OBSIDIAN_VAULT=\"$VAULT\" >> ~/.zshrc`,
     `${exactAllowedToolsLine}\nexport OBSIDIAN_VAULT=\"$VAULT\" >> ~/.bashrc`,
+    `${exactAllowedToolsLine}\ntouch vault.md`,
+    `${exactAllowedToolsLine}\ncp source.md vault.md`,
+    `${exactAllowedToolsLine}\nmv source.md vault.md`,
+    `${exactAllowedToolsLine}\nrm vault.md`,
+    `${exactAllowedToolsLine}\ntee vault.md`,
+    `${exactAllowedToolsLine}\nsed -i '' -e 's/a/b/' vault.md`,
+    `${exactAllowedToolsLine}\necho value > vault.md`,
   ]) {
     assert.throws(() => assertSetupCommandContract(mutation));
   }
