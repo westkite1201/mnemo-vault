@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   RedactionPolicyError,
   loadRedactorFromFile,
   redactJsonValue,
 } from "../scripts/redaction.mjs";
+
+const pluginPath = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 async function withRules(contents, run) {
   const root = await mkdtemp(join(tmpdir(), "mnemo-redaction-test-"));
@@ -51,6 +54,28 @@ test("loads a valid policy and preserves redaction summary compatibility", async
       appliedRules: [{ ruleId: "test-secret", count: 1 }],
     });
   });
+});
+
+test("loads the installed plugin's bundled policy from an unrelated cwd", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mnemo-redaction-installed-"));
+  const previousCwd = process.cwd();
+  try {
+    const installedPluginPath = join(root, "installed", "mnemo-vault");
+    const unrelatedCwd = join(root, "unrelated-cwd");
+    await cp(pluginPath, installedPluginPath, { recursive: true });
+    await mkdir(unrelatedCwd, { recursive: true });
+    process.chdir(unrelatedCwd);
+
+    const installedModuleUrl = pathToFileURL(join(installedPluginPath, "scripts", "redaction.mjs")).href;
+    const { loadBundledRedactor: loadInstalledBundledRedactor } = await import(`${installedModuleUrl}?installed-test=${Date.now()}`);
+    const redactor = await loadInstalledBundledRedactor();
+
+    assert.match(redactor.summary().rulesPath, /installed\/mnemo-vault\/config\/redaction-rules\.json$/);
+    assert.match(redactor.apply("token sk-abcdefghijklmnopqrstuvwxyz123456"), /<REDACTED:openai-key>/);
+  } finally {
+    process.chdir(previousCwd);
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("redacts string leaves in nested arrays and plain objects", async () => {
