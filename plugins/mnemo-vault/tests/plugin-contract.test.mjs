@@ -25,6 +25,7 @@ const scriptPathPattern = /scripts\/([A-Za-z0-9_-]+\.mjs)\b/;
 const bareExecutablePattern = /\b([A-Za-z0-9_-]+\.mjs)\b/;
 const exactAllowedToolsLine = "allowed-tools: Bash, Read, AskUserQuestion";
 const skillRootAssignment = 'MNEMO_VAULT_PLUGIN_ROOT="<absolute plugin root derived from this SKILL.md locator>"';
+const claudeHelperPrefix = 'node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/';
 
 function assertInstructionsUseInstalledHelperPath(document, documentPath) {
   const instruction = /\b(?:run|offer|require|use|apply|attach|check|validate|scan|restore)\b/i;
@@ -33,6 +34,7 @@ function assertInstructionsUseInstalledHelperPath(document, documentPath) {
     const helperMatch = scriptPathMatch || line.match(helperExecutablePattern) || line.match(bareExecutablePattern);
     if (!helperMatch) continue;
     const helperName = helperMatch[1];
+    assert.ok(helperExecutableNames.includes(helperName), `${documentPath}:${index + 1} references an unbundled helper: ${helperName}`);
     const startsDirectHelper = line.trimStart().startsWith(`./scripts/${helperName}`);
     if (!instruction.test(line) && !/\bnode\b/.test(line) && !startsDirectHelper) continue;
     const expectedPrefix = `node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/${helperName}"`;
@@ -40,6 +42,25 @@ function assertInstructionsUseInstalledHelperPath(document, documentPath) {
       line.includes(expectedPrefix),
       `${documentPath}:${index + 1} must use ${expectedPrefix}: ${line.trim()}`
     );
+  }
+}
+
+function assertClaudeSetupHelperFences(document) {
+  const bashFence = /^```(?:bash|sh)\n([\s\S]*?)^```$/gm;
+  for (const match of document.matchAll(bashFence)) {
+    for (const line of match[1].split("\n")) {
+      if (!line.trim() || line.trimStart().startsWith("#")) continue;
+      const helper = line.match(
+        new RegExp(`^${escapeRegex(claudeHelperPrefix)}([A-Za-z0-9_-]+\\.mjs)"(?:\\s|$)`)
+      );
+      assert.ok(helper, `commands/setup.md code fence permits only direct Claude-root helper commands: ${line}`);
+      assert.ok(helperExecutableNames.includes(helper[1]), `commands/setup.md references an unbundled helper: ${helper[1]}`);
+      assert.doesNotMatch(
+        line,
+        /[;|&`<>]|\$\(/,
+        `commands/setup.md code fence must not chain, redirect, or substitute a helper command: ${line}`
+      );
+    }
   }
 }
 
@@ -58,6 +79,7 @@ function assertSkillCommandsAssignInstalledRoot(document, documentPath) {
 function assertSetupCommandContract(document) {
   const allowedToolsLines = document.match(/^allowed-tools:.*$/gm) || [];
   assert.deepEqual(allowedToolsLines, [exactAllowedToolsLine]);
+  assertClaudeSetupHelperFences(document);
 
   for (const [index, originalLine] of document.split("\n").entries()) {
     const line = originalLine.trim();
@@ -180,10 +202,11 @@ test("helper instruction contract rejects non-installed helper invocation forms"
     "Run vault-ops.mjs vault health-check.",
     "./scripts/vault-ops.mjs vault list",
     'node "./scripts/unlisted-helper.mjs" check',
+    'node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/unlisted-helper.mjs" check',
     "Run unlisted-helper.mjs check",
     `${valid}\nRun vault-ops.mjs vault health-check.`,
   ]) {
-    assert.throws(() => assertInstructionsUseInstalledHelperPath(invalid, "fixture"), /must use node/);
+    assert.throws(() => assertInstructionsUseInstalledHelperPath(invalid, "fixture"), /must use node|unbundled helper/);
   }
 
   assert.doesNotThrow(() => assertInstructionsUseInstalledHelperPath("The vault-ops.mjs helper is bundled.", "fixture"));
@@ -198,7 +221,7 @@ test("helper instruction contract recognizes every bundled helper", () => {
 
 test("Claude setup delegates setup mutations to the common helper", async () => {
   const command = await readFile(join(repositoryRoot, "commands", "setup.md"), "utf8");
-  assertInstructionsUseInstalledHelperPath(command, "commands/setup.md");
+  assert.match(command, /node "\$\{CLAUDE_PLUGIN_ROOT\}\/plugins\/mnemo-vault\/scripts\//);
   assertSetupCommandContract(command);
   assert.match(command, /setup-vault\.mjs"? dry-run/);
   assert.match(command, /setup-vault\.mjs"? (?:apply|attach)/);
@@ -245,7 +268,44 @@ test("setup command contract rejects direct mutations without rejecting safety d
     `${exactAllowedToolsLine}\ntee vault.md`,
     `${exactAllowedToolsLine}\nsed -i '' -e 's/a/b/' vault.md`,
     `${exactAllowedToolsLine}\necho value > vault.md`,
+    [exactAllowedToolsLine, "```bash", "ln -s source.md vault.md", "```"].join("\n"),
   ]) {
     assert.throws(() => assertSetupCommandContract(mutation));
   }
+
+  const helperOnly = [
+    exactAllowedToolsLine,
+    "```bash",
+    'node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/setup-vault.mjs" dry-run',
+    "```",
+  ].join("\n");
+  assert.doesNotThrow(() => assertSetupCommandContract(helperOnly));
+});
+
+test("setup command contract rejects helpers that depend on a prior shell", () => {
+  const env = { ...process.env };
+  delete env.MNEMO_VAULT_PLUGIN_ROOT;
+  const priorShell = spawnSync(
+    "/bin/sh",
+    ["-c", 'MNEMO_VAULT_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault"'],
+    { env, encoding: "utf8" }
+  );
+  const laterShell = spawnSync(
+    "/bin/sh",
+    ["-c", 'node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run'],
+    { env, encoding: "utf8" }
+  );
+  assert.equal(priorShell.status, 0, priorShell.stderr);
+  assert.notEqual(laterShell.status, 0, "a prior shell assignment must not make a later helper call work");
+
+  const separateShellRoot = [
+    exactAllowedToolsLine,
+    "```bash",
+    'MNEMO_VAULT_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault"',
+    "```",
+    "```bash",
+    'node "$MNEMO_VAULT_PLUGIN_ROOT/scripts/setup-vault.mjs" dry-run',
+    "```",
+  ].join("\n");
+  assert.throws(() => assertSetupCommandContract(separateShellRoot));
 });
