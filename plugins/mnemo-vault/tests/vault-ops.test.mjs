@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 
-const scriptPath = join(process.cwd(), "plugins/mnemo-vault/scripts/vault-ops.mjs");
+const pluginPath = join(process.cwd(), "plugins/mnemo-vault");
+const scriptPath = join(pluginPath, "scripts/vault-ops.mjs");
 
 async function makeFixture() {
   const root = await mkdtemp(join(tmpdir(), "omob-vault-ops-test-"));
@@ -55,8 +56,8 @@ async function makeFixture() {
   };
 }
 
-function runVaultOps(vaultPath, args, extraEnv = {}) {
-  const result = spawnSync(process.execPath, [scriptPath, ...args], {
+function runVaultOps(vaultPath, args, extraEnv = {}, executablePath = scriptPath) {
+  const result = spawnSync(process.execPath, [executablePath, ...args], {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -68,6 +69,18 @@ function runVaultOps(vaultPath, args, extraEnv = {}) {
   return {
     result,
     output: result.stdout ? JSON.parse(result.stdout) : null,
+  };
+}
+
+async function makePluginWithoutRedactionPolicy() {
+  const root = await mkdtemp(join(tmpdir(), "omob-vault-ops-no-policy-"));
+  const installedPluginPath = join(root, "installed", "mnemo-vault");
+  await cp(pluginPath, installedPluginPath, { recursive: true });
+  await rm(join(installedPluginPath, "config", "redaction-rules.json"));
+  return {
+    root,
+    scriptPath: join(installedPluginPath, "scripts", "vault-ops.mjs"),
+    cleanup: async () => rm(root, { recursive: true, force: true }),
   };
 }
 
@@ -238,6 +251,35 @@ test("session-save auto-bootstraps the inferred project when a vault root has mu
     assert.match(note, /Use the purchase justification workflow/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("persistence actions do not bootstrap a vault when the redaction policy is unavailable", async () => {
+  const plugin = await makePluginWithoutRedactionPolicy();
+  const cases = [
+    ["session-save", ["--topic", "No Policy", "--detail", "Do not write.", "--no-evidence"]],
+    ["pr-checkpoint", ["--title", "No Policy"]],
+    ["codebase-research", []],
+  ];
+  try {
+    for (const [action, actionArgs] of cases) {
+      const vaultPath = join(plugin.root, "vaults", action);
+      const projectRoot = join(plugin.root, "projects", action);
+      await mkdir(vaultPath, { recursive: true });
+      await mkdir(projectRoot, { recursive: true });
+
+      const run = runVaultOps(
+        vaultPath,
+        [action, ...actionArgs, "--project-root", projectRoot],
+        {},
+        plugin.scriptPath
+      );
+
+      assert.notEqual(run.result.status, 0, `${action} must fail when the bundled policy is missing`);
+      assert.deepEqual(await readdir(vaultPath), [], `${action} must not bootstrap or write into the vault`);
+    }
+  } finally {
+    await plugin.cleanup();
   }
 });
 

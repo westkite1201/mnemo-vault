@@ -263,6 +263,7 @@ async function recall() {
 }
 
 async function sessionSave() {
+  const redactor = await loadBundledRedactor();
   const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
@@ -280,7 +281,6 @@ async function sessionSave() {
     ...autoRelated,
   ]);
 
-  const redactor = await loadBundledRedactor();
   const noteInput = redactSessionInput(redactor, {
     title,
     topic,
@@ -335,6 +335,7 @@ async function sessionSave() {
 }
 
 async function prCheckpoint() {
+  const redactor = await loadBundledRedactor();
   const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
@@ -356,7 +357,6 @@ async function prCheckpoint() {
     ...(await searchRelatedDocs(vault.vaultPath, topic, checkpointTags)),
   ]);
   const evidence = args.includeEvidence ? collectProjectEvidence(args.projectRoot) : emptyEvidence();
-  const redactor = await loadBundledRedactor();
   const noteInput = redactSessionInput(redactor, {
     title: topic,
     topic,
@@ -422,13 +422,13 @@ async function prCheckpoint() {
 }
 
 async function codebaseResearch() {
+  const redactor = await loadBundledRedactor();
   const vault = await resolveManagedVault({ autoCreateProject: true });
   if (!vault.ok) return vault;
 
   const projectRoot = resolve(args.projectRoot || process.env.MNEMO_VAULT_PROJECT_ROOT || process.env.PWD || process.cwd());
   const rawResearchNotes = await resolveTextInput(args.detail, args.detailFile);
   const research = await buildCodebaseResearch(projectRoot, rawResearchNotes);
-  const redactor = await loadBundledRedactor();
   const redactedResearch = redactJsonValue(redactor, research);
   redactedResearch.redaction = redactor.summary();
 
