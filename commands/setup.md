@@ -125,7 +125,7 @@ node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan --
 ```
 
 Show this plan, then use `AskUserQuestion` to obtain a separate explicit
-approval before running the following apply command. Do not run it merely
+approval for Codex hooks before running the following apply command. Do not run it merely
 because the user selected optional integrations earlier.
 
 ```bash
@@ -148,7 +148,7 @@ node "${CLAUDE_PLUGIN_ROOT}/plugins/mnemo-vault/scripts/obsidian-git-setup.mjs" 
 ```
 
 Show this result, then use `AskUserQuestion` to obtain separate explicit
-approval before running the following apply command:
+approval for Obsidian Git before running the following apply command:
 
 ```bash
 CLAUDE_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:?Claude must provide CLAUDE_PLUGIN_ROOT for this installed command}"

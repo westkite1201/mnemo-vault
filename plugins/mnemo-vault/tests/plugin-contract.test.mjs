@@ -107,8 +107,8 @@ function assertSetupCommandContract(document) {
   const allowedToolsLines = document.match(/^allowed-tools:.*$/gm) || [];
   assert.deepEqual(allowedToolsLines, [exactAllowedToolsLine]);
   assertClaudeSetupHelperFences(document);
-  assertOptionalIntegrationApprovalSequence(document, "codex-hooks.mjs", "plan");
-  assertOptionalIntegrationApprovalSequence(document, "obsidian-git-setup.mjs", "check");
+  assertOptionalIntegrationApprovalSequence(document, "codex-hooks.mjs", "plan", "Codex hooks");
+  assertOptionalIntegrationApprovalSequence(document, "obsidian-git-setup.mjs", "check", "Obsidian Git");
 
   for (const [index, originalLine] of document.split("\n").entries()) {
     const line = originalLine.trim();
@@ -116,15 +116,16 @@ function assertSetupCommandContract(document) {
     const directCommand = /^(?:\$\s*)?(?:mkdir\b|rmdir\b|touch\b|cp\b|mv\b|rm\b|unlink\b|ln\b|chmod\b|chown\b|install\b|truncate\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
     const inlineInstruction = /\b(?:run|execute|then)\s+`?(?:mkdir\b|rmdir\b|touch\b|cp\b|mv\b|rm\b|unlink\b|ln\b|chmod\b|chown\b|install\b|truncate\b|tee\b|writeFile\s*\(|sed\s+-i\b|git\s+(?:init|add|commit|remote\s+add|push)\b|\[Environment\]::SetEnvironmentVariable\b)/i;
     const shellProfileMutation = /(?:>>|>)\s*(?:~\/)?\.(?:zshrc|bashrc)\b/i;
+    const shellWrappedMutation = /\b(?:sh|bash|zsh|fish)\s+-[A-Za-z]*c\s+['"][^'"]*\b(?:mkdir|rmdir|touch|cp|mv|rm|unlink|ln|chmod|chown|install|truncate|tee|sed)\b/i;
     const nonHelperRedirection = /(?:^|\s)(?:>>|>)\s*(?!&\d|\/dev\/null\b)\S+/.test(line);
     assert.ok(
-      !directCommand.test(line) && !inlineInstruction.test(line) && !shellProfileMutation.test(line) && !nonHelperRedirection,
+      !directCommand.test(line) && !inlineInstruction.test(line) && !shellProfileMutation.test(line) && !shellWrappedMutation.test(line) && !nonHelperRedirection,
       `commands/setup.md:${index + 1} contains a direct mutation instruction: ${line}`
     );
   }
 }
 
-function assertOptionalIntegrationApprovalSequence(document, helperName, initialAction) {
+function assertOptionalIntegrationApprovalSequence(document, helperName, initialAction, integrationName) {
   const helperActionPattern = new RegExp(
     `node "\\$\\{CLAUDE_PLUGIN_ROOT\\}/plugins/mnemo-vault/scripts/${escapeRegex(helperName)}"\\s+(plan|check|apply|validate)\\b`,
     "g"
@@ -137,9 +138,13 @@ function assertOptionalIntegrationApprovalSequence(document, helperName, initial
     `commands/setup.md must run ${helperName} as ${initialAction}, then apply, then validate`
   );
   const approvalSegment = document.slice(actions[0].index, actions[1].index);
+  const approvalPattern = new RegExp(
+    "AskUserQuestion`?\\s+to obtain (?:a )?separate explicit\\s+approval for " + escapeRegex(integrationName),
+    "i"
+  );
   assert.ok(
-    /AskUserQuestion`?\s+to obtain (?:a )?separate explicit\s+approval/i.test(approvalSegment),
-    `commands/setup.md must request integration-specific AskUserQuestion approval between ${helperName} ${initialAction} and apply`
+    approvalPattern.test(approvalSegment),
+    `commands/setup.md must request explicit AskUserQuestion approval for ${integrationName} between ${helperName} ${initialAction} and apply`
   );
 }
 
@@ -320,6 +325,7 @@ test("setup command contract rejects direct mutations without rejecting safety d
     [exactAllowedToolsLine, "```bash", "ln -s source.md vault.md", "```"].join("\n"),
     [exactAllowedToolsLine, "```zsh", "ln -s source.md vault.md", "```"].join("\n"),
     `${exactAllowedToolsLine}\nRun \`ln -s source.md vault.md\``,
+    `${exactAllowedToolsLine}\nzsh -c 'ln -s source.md vault.md'`,
   ]) {
     assert.throws(() => assertSetupCommandContract(mutation));
   }
@@ -393,18 +399,18 @@ test("setup command contract requires optional approval before apply", () => {
     `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" validate`,
   ].join("\n");
   assert.throws(
-    () => assertOptionalIntegrationApprovalSequence(approvalAfterApply, "codex-hooks.mjs", "plan"),
-    /must request integration-specific AskUserQuestion approval/
+    () => assertOptionalIntegrationApprovalSequence(approvalAfterApply, "codex-hooks.mjs", "plan", "Codex hooks"),
+    /must request explicit AskUserQuestion approval for Codex hooks/
   );
 
   const unrelatedQuestion = [
     `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" plan`,
-    "AskUserQuestion about unrelated preferences",
+    "AskUserQuestion to obtain a separate explicit approval for unrelated preferences",
     `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" apply`,
     `node "${"${CLAUDE_PLUGIN_ROOT}"}/plugins/mnemo-vault/scripts/codex-hooks.mjs" validate`,
   ].join("\n");
   assert.throws(
-    () => assertOptionalIntegrationApprovalSequence(unrelatedQuestion, "codex-hooks.mjs", "plan"),
-    /must request integration-specific AskUserQuestion approval/
+    () => assertOptionalIntegrationApprovalSequence(unrelatedQuestion, "codex-hooks.mjs", "plan", "Codex hooks"),
+    /must request explicit AskUserQuestion approval for Codex hooks/
   );
 });
