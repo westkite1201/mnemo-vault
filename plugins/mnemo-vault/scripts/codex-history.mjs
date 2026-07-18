@@ -17,7 +17,9 @@
 
 import { readFile, readdir, mkdir, writeFile, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { pathExists, writeJsonAtomic, catalogPath, nowIso, resolveVault } from "./vault-core.mjs";
+import { pathExists, writeJsonAtomic, catalogPath, nowIso } from "./vault-core.mjs";
+import { resolveCompleteManagedVault } from "./history-vault-guard.mjs";
+import { loadBundledRedactor, redactJsonValue } from "./redaction.mjs";
 import {
   discoverRolloutFiles,
   extractRolloutMeta,
@@ -207,15 +209,13 @@ async function restoreSessions() {
     throw new Error("--vault 또는 OBSIDIAN_VAULT 환경변수가 필요합니다.");
   }
 
-  const requestedVault = resolve(vaultPath);
-  if (!(await pathExists(requestedVault))) {
-    throw new Error(`볼트 경로가 존재하지 않습니다: ${requestedVault}`);
-  }
-  const managedVault = await resolveVault({
-    env: { ...process.env, OBSIDIAN_VAULT: requestedVault },
+  const managedVault = await resolveCompleteManagedVault({
+    requestedVault: vaultPath,
     cwd: args.cwd || process.cwd(),
+    env: process.env,
   });
-  const resolvedVault = managedVault.ok ? managedVault.vaultPath : requestedVault;
+  const resolvedVault = managedVault.vaultPath;
+  const redactor = await loadBundledRedactor();
 
   const scanResult = await scanSessions();
   if (!scanResult.sessionsFound || scanResult.filteredCount === 0) {
@@ -224,6 +224,7 @@ async function restoreSessions() {
       action: "restore",
       restored: 0,
       skipped: 0,
+      redaction: redactor.summary(),
       message: "복원할 Codex 세션이 없습니다.",
     };
   }
@@ -312,9 +313,7 @@ async function restoreSessions() {
       continue;
     }
 
-    const slug = generateSlug(topic, sessionMeta.fileName);
-
-    const markdownContent = renderCodexSessionNote({
+    const redactedSession = redactJsonValue(redactor, {
       date: sessionMeta.date,
       time: sessionMeta.time,
       topic,
@@ -324,6 +323,12 @@ async function restoreSessions() {
       sessionCwd: sessionCwd || sessionMeta.sessionCwd,
       fileName: sessionMeta.fileName,
       source: "codex-rollout",
+    });
+
+    const slug = generateSlug(redactedSession.topic, redactedSession.fileName);
+
+    const markdownContent = renderCodexSessionNote({
+      ...redactedSession,
     });
 
     const targetDir = join(resolvedVault, "작업기록", "세션기록");
@@ -342,7 +347,7 @@ async function restoreSessions() {
       await writeFile(finalPath, markdownContent, { encoding: "utf8", flag: "wx" });
       const relativePath = `작업기록/세션기록/${basename(finalPath)}`;
       generatedFiles.push(relativePath);
-      sessionFileMap.set(sessionMeta.fileName, { relativePath, topic, category: "세션기록" });
+      sessionFileMap.set(sessionMeta.fileName, { relativePath, topic: redactedSession.topic, category: "세션기록" });
       restored += 1;
     } catch (writeError) {
       skippedSessions.push({ fileName: sessionMeta.fileName, reason: `write error: ${writeError.message}` });
@@ -352,7 +357,7 @@ async function restoreSessions() {
   // Update catalog if requested
   let catalogUpdate = null;
   if (args.updateCatalog && generatedFiles.length > 0) {
-    catalogUpdate = await updateCatalogWithRestoredSessions(resolvedVault, sessionFileMap);
+    catalogUpdate = await updateCatalogWithRestoredSessions(resolvedVault, sessionFileMap, redactor);
   }
 
   // Include catalog file in commit when --update-catalog updated it
@@ -375,6 +380,7 @@ async function restoreSessions() {
     generatedFiles,
     catalogUpdate,
     git,
+    redaction: redactor.summary(),
     message: restored > 0
       ? `${restored}개 Codex 세션 기록이 볼트에 복원되었습니다.`
       : "복원할 의미 있는 세션 기록이 없습니다.",
@@ -385,7 +391,7 @@ async function restoreSessions() {
 // Catalog update (for --update-catalog)
 // ---------------------------------------------------------------------------
 
-async function updateCatalogWithRestoredSessions(vaultPath, sessionFileMap) {
+async function updateCatalogWithRestoredSessions(vaultPath, sessionFileMap, redactor) {
   const catPath = catalogPath(vaultPath);
   let catalog;
   try {
@@ -412,7 +418,7 @@ async function updateCatalogWithRestoredSessions(vaultPath, sessionFileMap) {
   catalog.stats.documentedSessions = (catalog.sessions || []).filter((s) => s.documentGenerated).length;
 
   try {
-    await writeJsonAtomic(catPath, catalog);
+    await writeJsonAtomic(catPath, redactJsonValue(redactor, catalog));
     return { updated: true, sessionsUpdated: updatedCount };
   } catch (error) {
     return { updated: false, reason: error.message };
