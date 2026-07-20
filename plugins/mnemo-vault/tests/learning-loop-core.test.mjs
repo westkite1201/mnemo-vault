@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -178,6 +179,68 @@ test("initializePilot returns a typed busy result when another live lock owns st
   }
 });
 
+test("initializePilot recovers an empty stale lock", async () => {
+  const fixture = await makeFixture();
+  try {
+    const lockPath = join(fixture.repo, ".mnemo", ".lock");
+    await mkdir(lockPath, { recursive: true });
+    const staleAt = new Date(Date.now() - (5 * 60 * 1000) - 1);
+    await utimes(lockPath, staleAt, staleAt);
+
+    const result = await initializePilot({ repoRoot: fixture.repo });
+
+    assert.equal(result.pilot.schema, PILOT_SCHEMA);
+    await assert.rejects(() => readFile(lockPath, "utf8"), /ENOENT|EISDIR/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("initializePilot fails closed when the state directory is replaced before a write", async () => {
+  const fixture = await makeFixture();
+  try {
+    const stateDirectory = join(fixture.repo, ".mnemo");
+    const outside = join(fixture.root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "sentinel.txt"), "outside remains untouched\n", "utf8");
+
+    const result = await initializePilot({
+      repoRoot: fixture.repo,
+      now: () => {
+        rmSync(stateDirectory, { recursive: true, force: true });
+        symlinkSync(outside, stateDirectory);
+        return "2026-07-20T00:00:00.000Z";
+      },
+    });
+
+    assert.equal(result.mode, "read-only");
+    assert.equal(await readFile(join(outside, "sentinel.txt"), "utf8"), "outside remains untouched\n");
+    assert.deepEqual(await readdir(outside), ["sentinel.txt"]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("loadLearningState does not follow a state directory replaced between initialization and load", async () => {
+  const fixture = await makeFixture();
+  try {
+    const initialized = await initializePilot({ repoRoot: fixture.repo });
+    const outside = join(fixture.root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "sentinel.txt"), "outside remains untouched\n", "utf8");
+    await rm(initialized.paths.directory, { recursive: true, force: true });
+    await symlink(outside, initialized.paths.directory);
+
+    const result = await loadLearningState(fixture.repo);
+
+    assert.equal(result.mode, "read-only");
+    assert.equal(await readFile(join(outside, "sentinel.txt"), "utf8"), "outside remains untouched\n");
+    assert.deepEqual(await readdir(outside), ["sentinel.txt"]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("path and phase helpers reject unsafe paths and classify pilot phases", () => {
   for (const input of ["/absolute", "C:\\absolute", "C:relative", "..", "nested/../escape", "bad\0path", "."]) {
     assert.throws(() => normalizeRepoRelativePath(input));
@@ -191,11 +254,15 @@ test("redaction policy rejects malformed active rules and redacts persisted text
   const fixture = await makeFixture();
   try {
     const invalidPolicy = join(fixture.root, "invalid-rules.json");
-    await writeFile(invalidPolicy, JSON.stringify({ rules: [{ id: "broken", pattern: "[", auto_apply: true }] }), "utf8");
+    await writeFile(invalidPolicy, JSON.stringify({
+      schema: "mnemo-vault/redaction-rules/v1",
+      rules: [{ id: "broken", pattern: "[", auto_apply: true }],
+    }), "utf8");
     await assert.rejects(() => loadRedactionPolicy({ configPath: invalidPolicy }), /redaction policy/i);
 
     const policyPath = join(fixture.root, "rules.json");
     await writeFile(policyPath, JSON.stringify({
+      schema: "mnemo-vault/redaction-rules/v1",
       rules: [
         { id: "secret", pattern: "secret-[a-z]+", mask: "<REDACTED:secret>", auto_apply: true, category: "credential" },
         { id: "review", pattern: "review-[a-z]+", auto_apply: false, category: "review" },
@@ -226,11 +293,43 @@ test("redaction policy rejects malformed JSON", async () => {
   }
 });
 
+test("redaction policy rejects an empty rule set without preserving secrets", async () => {
+  const fixture = await makeFixture();
+  try {
+    const emptyPolicy = join(fixture.root, "empty-rules.json");
+    await writeFile(emptyPolicy, JSON.stringify({ schema: "mnemo-vault/redaction-rules/v1", rules: [] }), "utf8");
+
+    await assert.rejects(() => loadRedactionPolicy({ configPath: emptyPolicy }), /redaction policy/i);
+    await assert.rejects(
+      () => redactForLearningLoop("sk-1234567890abcdefghijklmnopqrstuv", { configPath: emptyPolicy }),
+      /redaction policy/i
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("redaction policy rejects a rule set with no active redaction", async () => {
+  const fixture = await makeFixture();
+  try {
+    const inactivePolicy = join(fixture.root, "inactive-rules.json");
+    await writeFile(inactivePolicy, JSON.stringify({
+      schema: "mnemo-vault/redaction-rules/v1",
+      rules: [{ id: "review", pattern: "sk-[a-z]+", auto_apply: false, category: "credential" }],
+    }), "utf8");
+
+    await assert.rejects(() => loadRedactionPolicy({ configPath: inactivePolicy }), /active rule/i);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("redaction treats a policy mask as literal text", async () => {
   const fixture = await makeFixture();
   try {
     const policyPath = join(fixture.root, "literal-mask-rules.json");
     await writeFile(policyPath, JSON.stringify({
+      schema: "mnemo-vault/redaction-rules/v1",
       rules: [{ id: "secret", pattern: "TOPSECRET", mask: "$&", auto_apply: true, category: "credential" }],
     }), "utf8");
     const policy = await loadRedactionPolicy({ configPath: policyPath });

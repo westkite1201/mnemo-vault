@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_PERSISTED_TEXT_LENGTH = 240;
+const REDACTION_POLICY_SCHEMA = "mnemo-vault/redaction-rules/v1";
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const defaultConfigPath = join(scriptDirectory, "..", "config", "redaction-rules.json");
 
@@ -14,11 +15,14 @@ export async function loadRedactionPolicy({ configPath = defaultConfigPath } = {
     throw new Error(`redaction policy could not be loaded: ${error.message}`);
   }
 
-  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object" || !Array.isArray(parsed.rules)) {
-    throw new Error("redaction policy is malformed: rules must be an array");
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object" || parsed.schema !== REDACTION_POLICY_SCHEMA || !Array.isArray(parsed.rules)) {
+    throw new Error("redaction policy is malformed: expected schema and rules array");
   }
 
   const rules = parsed.rules.map((rule, index) => compileRule(rule, index));
+  if (!rules.some((rule) => rule.autoApply)) {
+    throw new Error("redaction policy is malformed: at least one active rule is required");
+  }
   return { configPath, rules };
 }
 

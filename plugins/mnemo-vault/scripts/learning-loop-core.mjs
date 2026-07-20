@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { constants as fsConstants } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 
 export const PILOT_SCHEMA = "mnemo-vault/learning-loop-pilot/v1";
 export const PITFALLS_SCHEMA = "mnemo-vault/learning-loop-pitfalls/v1";
@@ -10,6 +11,13 @@ export const EVENT_SCHEMA = "mnemo-vault/learning-loop-event/v1";
 
 const LOCK_RETRY_MS = 25;
 const LOCK_TIMEOUT_MS = 250;
+const STALE_LOCK_AGE_MS = 5 * 60 * 1000;
+
+class StateIdentityChangedError extends Error {
+  constructor() {
+    super(".mnemo state directory identity changed");
+  }
+}
 
 export function learningPaths(repoRoot) {
   const resolvedRoot = resolveGitTopLevel(repoRoot);
@@ -55,14 +63,18 @@ export function normalizeRepoRelativePath(input) {
 export async function initializePilot({ repoRoot, now } = {}) {
   const paths = learningPaths(repoRoot);
   await ensureStateDirectory(paths.directory);
-
-  const lock = await acquireLock(paths.directory);
-  if (!lock.lockPath) return busyResult(paths, lock);
-
+  let stateDirectory;
+  let lock;
   try {
-    const inspection = await inspectCanonicalState(paths);
+    stateDirectory = await openStateDirectory(paths.directory);
+    lock = await acquireLock(stateDirectory);
+    if (lock.identityChanged) return identityChangedResult(paths);
+    if (!lock.lockPath) return busyResult(paths, lock);
+
+    const localPaths = pathsForStateDirectory(paths, stateDirectory);
+    const inspection = await inspectCanonicalState(localPaths, stateDirectory);
     if (inspection.invalidPaths.length > 0) {
-      await quarantineInvalidState(inspection.invalidPaths);
+      await quarantineInvalidState(inspection.invalidPaths, stateDirectory);
       return readOnlyResult(paths, "CORRUPT_STATE", inspection.state);
     }
 
@@ -71,15 +83,18 @@ export async function initializePilot({ repoRoot, now } = {}) {
     const pitfalls = inspection.state.pitfalls || { schema: PITFALLS_SCHEMA, pitfalls: [] };
     const metrics = inspection.state.metrics || createMetrics();
 
-    if (!inspection.state.pilot) await writeJsonAtomic(paths.pilotPath, pilot);
-    if (!inspection.state.events) await writeTextAtomic(paths.eventsPath, "");
-    if (!inspection.state.pitfalls) await writeJsonAtomic(paths.pitfallsPath, pitfalls);
-    if (!inspection.state.metrics) await writeJsonAtomic(paths.metricsPath, metrics);
-    await writeTextAtomic(paths.markdownPath, renderPitfallsMarkdown(pitfalls));
+    if (!inspection.state.pilot) await writeJsonAtomic(localPaths.pilotPath, pilot, stateDirectory);
+    if (!inspection.state.events) await writeTextAtomic(localPaths.eventsPath, "", stateDirectory);
+    if (!inspection.state.pitfalls) await writeJsonAtomic(localPaths.pitfallsPath, pitfalls, stateDirectory);
+    if (!inspection.state.metrics) await writeJsonAtomic(localPaths.metricsPath, metrics, stateDirectory);
+    await writeTextAtomic(localPaths.markdownPath, renderPitfallsMarkdown(pitfalls), stateDirectory);
 
     return { pilot, paths };
+  } catch (error) {
+    if (error instanceof StateIdentityChangedError) return identityChangedResult(paths);
+    throw error;
   } finally {
-    await releaseLock(lock.lockPath);
+    if (lock?.lockPath && stateDirectory) await releaseLock(lock.lockPath, stateDirectory);
   }
 }
 
@@ -87,35 +102,44 @@ export async function loadLearningState(repoRoot) {
   const paths = learningPaths(repoRoot);
   const stateDirectory = await statIfExists(paths.directory);
   if (!stateDirectory) return readOnlyResult(paths, "NOT_INITIALIZED", emptyState());
-  if (stateDirectory.isSymbolicLink()) throw new Error(".mnemo state directory must not be a symlink");
-  if (!stateDirectory.isDirectory()) throw new Error(".mnemo state path must be a directory");
-
-  const lock = await acquireLock(paths.directory);
-  if (!lock.lockPath) return busyResult(paths, lock);
+  if (stateDirectory.isSymbolicLink() || !stateDirectory.isDirectory()) return identityChangedResult(paths);
+  let validatedDirectory;
+  let lock;
   try {
-    const inspection = await inspectCanonicalState(paths);
+    validatedDirectory = await openStateDirectory(paths.directory);
+    lock = await acquireLock(validatedDirectory);
+    if (lock.identityChanged) return identityChangedResult(paths);
+    if (!lock.lockPath) return busyResult(paths, lock);
+
+    const localPaths = pathsForStateDirectory(paths, validatedDirectory);
+    const inspection = await inspectCanonicalState(localPaths, validatedDirectory);
     if (inspection.invalidPaths.length > 0) {
-      await quarantineInvalidState(inspection.invalidPaths);
+      await quarantineInvalidState(inspection.invalidPaths, validatedDirectory);
       return readOnlyResult(paths, "CORRUPT_STATE", inspection.state);
     }
     if (!inspection.state.pilot || !inspection.state.pitfalls || !inspection.state.metrics) {
       return readOnlyResult(paths, "NOT_INITIALIZED", inspection.state);
     }
     return { mode: "read-write", state: inspection.state, paths };
+  } catch (error) {
+    if (error instanceof StateIdentityChangedError) return identityChangedResult(paths);
+    throw error;
   } finally {
-    await releaseLock(lock.lockPath);
+    if (lock?.lockPath && validatedDirectory) await releaseLock(lock.lockPath, validatedDirectory);
   }
 }
 
-export async function writeJsonAtomic(path, value) {
-  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
+export async function writeJsonAtomic(path, value, stateDirectory) {
+  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`, stateDirectory);
 }
 
-async function inspectCanonicalState(paths) {
-  const pilot = await inspectJsonFile(paths.pilotPath, isPilot);
-  const pitfalls = await inspectJsonFile(paths.pitfallsPath, isPitfalls);
-  const metrics = await inspectJsonFile(paths.metricsPath, isMetrics);
-  const events = await inspectRegularFile(paths.eventsPath);
+async function inspectCanonicalState(paths, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  const pilot = await inspectJsonFile(paths.pilotPath, isPilot, stateDirectory);
+  const pitfalls = await inspectJsonFile(paths.pitfallsPath, isPitfalls, stateDirectory);
+  const metrics = await inspectJsonFile(paths.metricsPath, isMetrics, stateDirectory);
+  const events = await inspectRegularFile(paths.eventsPath, stateDirectory);
+  await assertStateDirectoryIdentity(stateDirectory);
   return {
     state: {
       pilot: pilot.value,
@@ -127,30 +151,38 @@ async function inspectCanonicalState(paths) {
   };
 }
 
-async function inspectJsonFile(path, validator) {
+async function inspectJsonFile(path, validator, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
   const info = await statIfExists(path);
   if (!info) return { path, value: null, invalid: false };
   if (!info.isFile() || info.isSymbolicLink()) return { path, value: null, invalid: true };
   try {
-    const value = JSON.parse(await readFile(path, "utf8"));
+    const text = await readFile(path, "utf8");
+    await assertStateDirectoryIdentity(stateDirectory);
+    const value = JSON.parse(text);
     const valid = validator(value);
     return { path, value: valid ? value : null, invalid: !valid };
-  } catch {
+  } catch (error) {
+    if (error instanceof StateIdentityChangedError) throw error;
     return { path, value: null, invalid: true };
   }
 }
 
-async function inspectRegularFile(path) {
+async function inspectRegularFile(path, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
   const info = await statIfExists(path);
+  await assertStateDirectoryIdentity(stateDirectory);
   if (!info) return { path, exists: false, invalid: false };
   const valid = info.isFile() && !info.isSymbolicLink();
   return { path, exists: valid, invalid: !valid };
 }
 
-async function quarantineInvalidState(paths) {
+async function quarantineInvalidState(paths, stateDirectory) {
   for (const path of paths) {
+    await assertStateDirectoryIdentity(stateDirectory);
     const timestamp = Date.now();
     await rename(path, `${path}.corrupt-${timestamp}`);
+    await assertStateDirectoryIdentity(stateDirectory);
   }
 }
 
@@ -164,28 +196,147 @@ async function ensureStateDirectory(directory) {
   await mkdir(directory, { recursive: true });
 }
 
-async function acquireLock(directory) {
-  const lockPath = join(directory, ".lock");
-  let attempts = 0;
-  for (let elapsed = 0; elapsed <= LOCK_TIMEOUT_MS; elapsed += LOCK_RETRY_MS) {
-    attempts += 1;
+async function openStateDirectory(directory) {
+  const before = await statIfExists(directory);
+  if (!before) throw new StateIdentityChangedError();
+  if (before.isSymbolicLink()) throw new Error(".mnemo state directory must not be a symlink");
+  if (!before.isDirectory()) throw new Error(".mnemo state path must be a directory");
+
+  let handle;
+  try {
+    let flags = fsConstants.O_RDONLY;
+    if (typeof fsConstants.O_DIRECTORY === "number") flags |= fsConstants.O_DIRECTORY;
+    if (typeof fsConstants.O_NOFOLLOW === "number") flags |= fsConstants.O_NOFOLLOW;
     try {
-      await mkdir(lockPath, { recursive: false });
-      return { lockPath, lockAttempts: attempts, lockWaitMs: elapsed };
+      handle = await open(directory, flags);
     } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-      if (elapsed === LOCK_TIMEOUT_MS) return { lockPath: null, lockAttempts: attempts, lockWaitMs: elapsed };
-      await delay(LOCK_RETRY_MS);
+      if (!["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(error?.code)) throw error;
+      handle = await open(directory, fsConstants.O_RDONLY);
     }
+    const after = await statIfExists(directory);
+    if (!after || after.isSymbolicLink() || !after.isDirectory() || !sameFileIdentity(before, after)) {
+      throw new StateIdentityChangedError();
+    }
+    const realDirectory = await realpath(directory);
+    return { directory, realDirectory, dev: before.dev, ino: before.ino };
+  } catch (error) {
+    if (error?.code === "ELOOP") throw new StateIdentityChangedError();
+    throw error;
+  } finally {
+    await handle?.close();
   }
-  return { lockPath: null, lockAttempts: attempts, lockWaitMs: LOCK_TIMEOUT_MS };
 }
 
-async function releaseLock(lockPath) {
+// Node has no openat-style API for fd-relative writes, so mutations recheck this identity and fail closed.
+async function assertStateDirectoryIdentity(stateDirectory) {
+  const current = await statIfExists(stateDirectory.directory);
+  if (!current || current.isSymbolicLink() || !current.isDirectory() || !sameFileIdentity(stateDirectory, current)) {
+    throw new StateIdentityChangedError();
+  }
+}
+
+function pathsForStateDirectory(paths, stateDirectory) {
+  const directory = stateDirectory.realDirectory;
+  return {
+    ...paths,
+    directory,
+    pilotPath: join(directory, "pilot.json"),
+    eventsPath: join(directory, "events.jsonl"),
+    pitfallsPath: join(directory, "pitfalls.json"),
+    markdownPath: join(directory, "pitfalls.md"),
+    metricsPath: join(directory, "metrics.json"),
+  };
+}
+
+function sameFileIdentity(first, second) {
+  return first.dev === second.dev && first.ino === second.ino;
+}
+
+async function acquireLock(stateDirectory) {
+  const lockPath = join(stateDirectory.realDirectory, ".lock");
+  const startedAt = Date.now();
+  const busyResult = (attempts) => ({
+    lockPath: null,
+    lockAttempts: attempts,
+    lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
+    identityChanged: false,
+  });
+  let attempts = 0;
+  while (true) {
+    if (attempts > 0 && Date.now() >= startedAt + LOCK_TIMEOUT_MS) return busyResult(attempts);
+    attempts += 1;
+    try {
+      await assertStateDirectoryIdentity(stateDirectory);
+      await mkdir(lockPath, { recursive: false });
+      await assertStateDirectoryIdentity(stateDirectory);
+      return {
+        lockPath,
+        lockAttempts: attempts,
+        lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
+        identityChanged: false,
+      };
+    } catch (error) {
+      if (error instanceof StateIdentityChangedError) {
+        return {
+          lockPath: null,
+          lockAttempts: attempts,
+          lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
+          identityChanged: true,
+        };
+      }
+      if (error?.code !== "EEXIST") throw error;
+      if (await removeEmptyStaleLock(lockPath, stateDirectory)) continue;
+      const remainingMs = startedAt + LOCK_TIMEOUT_MS - Date.now();
+      if (remainingMs <= 0) return busyResult(attempts);
+      await delay(Math.min(LOCK_RETRY_MS, remainingMs));
+    }
+  }
+}
+
+async function removeEmptyStaleLock(lockPath, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  const before = await statIfExists(lockPath);
+  if (!before || before.isSymbolicLink() || !before.isDirectory() || Date.now() - before.mtimeMs <= STALE_LOCK_AGE_MS) {
+    return false;
+  }
+  let entries;
+  try {
+    entries = await readdir(lockPath);
+  } catch {
+    await assertStateDirectoryIdentity(stateDirectory);
+    return false;
+  }
+  const after = await statIfExists(lockPath);
+  if (!after || !sameFileIdentity(before, after) || after.isSymbolicLink() || !after.isDirectory() || entries.length > 0) {
+    return false;
+  }
+  await assertStateDirectoryIdentity(stateDirectory);
+  try {
+    await rmdir(lockPath);
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTEMPTY" || error?.code === "EEXIST" || error?.code === "ENOTDIR") return false;
+    throw error;
+  }
+  await assertStateDirectoryIdentity(stateDirectory);
+  return true;
+}
+
+async function releaseLock(lockPath, stateDirectory) {
+  try {
+    await assertStateDirectoryIdentity(stateDirectory);
+  } catch (error) {
+    if (error instanceof StateIdentityChangedError) return;
+    throw error;
+  }
   try {
     await rmdir(lockPath);
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
+  }
+  try {
+    await assertStateDirectoryIdentity(stateDirectory);
+  } catch (error) {
+    if (!(error instanceof StateIdentityChangedError)) throw error;
   }
 }
 
@@ -198,15 +349,31 @@ async function ensureGitExclude(excludePath) {
   await writeTextAtomic(excludePath, retained.join("\n"));
 }
 
-async function writeTextAtomic(path, text) {
-  const temporaryPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
+async function writeTextAtomic(path, text, stateDirectory) {
+  const temporaryPath = stateDirectory
+    ? join(stateDirectory.realDirectory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
+    : `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
+    if (stateDirectory) await assertStateDirectoryIdentity(stateDirectory);
     await writeFile(temporaryPath, text, "utf8");
+    if (stateDirectory) await assertStateDirectoryIdentity(stateDirectory);
     await rename(temporaryPath, path);
+    if (stateDirectory) await assertStateDirectoryIdentity(stateDirectory);
   } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => {});
+    await removeTemporaryFile(temporaryPath, stateDirectory);
     throw error;
   }
+}
+
+async function removeTemporaryFile(path, stateDirectory) {
+  if (stateDirectory) {
+    try {
+      await assertStateDirectoryIdentity(stateDirectory);
+    } catch {
+      return;
+    }
+  }
+  await rm(path, { force: true }).catch(() => {});
 }
 
 function createPilot(repoRoot, now) {
@@ -315,6 +482,10 @@ function busyResult(paths, lock) {
 
 function readOnlyResult(paths, reason, state) {
   return { mode: "read-only", reason, state, paths };
+}
+
+function identityChangedResult(paths) {
+  return readOnlyResult(paths, "STATE_IDENTITY_CHANGED", emptyState());
 }
 
 function emptyState() {
