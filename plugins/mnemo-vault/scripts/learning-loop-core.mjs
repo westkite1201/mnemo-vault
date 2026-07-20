@@ -56,8 +56,8 @@ export async function initializePilot({ repoRoot, now } = {}) {
   const paths = learningPaths(repoRoot);
   await ensureStateDirectory(paths.directory);
 
-  const lockPath = await acquireLock(paths.directory);
-  if (!lockPath) return busyResult(paths);
+  const lock = await acquireLock(paths.directory);
+  if (!lock.lockPath) return busyResult(paths, lock);
 
   try {
     const inspection = await inspectCanonicalState(paths);
@@ -79,7 +79,7 @@ export async function initializePilot({ repoRoot, now } = {}) {
 
     return { pilot, paths };
   } finally {
-    await releaseLock(lockPath);
+    await releaseLock(lock.lockPath);
   }
 }
 
@@ -90,8 +90,8 @@ export async function loadLearningState(repoRoot) {
   if (stateDirectory.isSymbolicLink()) throw new Error(".mnemo state directory must not be a symlink");
   if (!stateDirectory.isDirectory()) throw new Error(".mnemo state path must be a directory");
 
-  const lockPath = await acquireLock(paths.directory);
-  if (!lockPath) return busyResult(paths);
+  const lock = await acquireLock(paths.directory);
+  if (!lock.lockPath) return busyResult(paths, lock);
   try {
     const inspection = await inspectCanonicalState(paths);
     if (inspection.invalidPaths.length > 0) {
@@ -103,7 +103,7 @@ export async function loadLearningState(repoRoot) {
     }
     return { mode: "read-write", state: inspection.state, paths };
   } finally {
-    await releaseLock(lockPath);
+    await releaseLock(lock.lockPath);
   }
 }
 
@@ -123,7 +123,7 @@ async function inspectCanonicalState(paths) {
       metrics: metrics.value,
       events: events.exists,
     },
-    invalidPaths: [pilot, pitfalls, metrics].filter((entry) => entry.invalid).map((entry) => entry.path),
+    invalidPaths: [pilot, pitfalls, metrics, events].filter((entry) => entry.invalid).map((entry) => entry.path),
   };
 }
 
@@ -142,7 +142,9 @@ async function inspectJsonFile(path, validator) {
 
 async function inspectRegularFile(path) {
   const info = await statIfExists(path);
-  return { exists: Boolean(info && info.isFile() && !info.isSymbolicLink()) };
+  if (!info) return { path, exists: false, invalid: false };
+  const valid = info.isFile() && !info.isSymbolicLink();
+  return { path, exists: valid, invalid: !valid };
 }
 
 async function quarantineInvalidState(paths) {
@@ -164,17 +166,19 @@ async function ensureStateDirectory(directory) {
 
 async function acquireLock(directory) {
   const lockPath = join(directory, ".lock");
+  let attempts = 0;
   for (let elapsed = 0; elapsed <= LOCK_TIMEOUT_MS; elapsed += LOCK_RETRY_MS) {
+    attempts += 1;
     try {
       await mkdir(lockPath, { recursive: false });
-      return lockPath;
+      return { lockPath, lockAttempts: attempts, lockWaitMs: elapsed };
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
-      if (elapsed === LOCK_TIMEOUT_MS) return null;
+      if (elapsed === LOCK_TIMEOUT_MS) return { lockPath: null, lockAttempts: attempts, lockWaitMs: elapsed };
       await delay(LOCK_RETRY_MS);
     }
   }
-  return null;
+  return { lockPath: null, lockAttempts: attempts, lockWaitMs: LOCK_TIMEOUT_MS };
 }
 
 async function releaseLock(lockPath) {
@@ -242,7 +246,14 @@ function isPilot(value) {
 }
 
 function isPitfalls(value) {
-  return isObject(value) && value.schema === PITFALLS_SCHEMA && Array.isArray(value.pitfalls);
+  return isObject(value)
+    && value.schema === PITFALLS_SCHEMA
+    && Array.isArray(value.pitfalls)
+    && value.pitfalls.every(isPitfall);
+}
+
+function isPitfall(value) {
+  return isObject(value) && typeof value.id === "string" && value.id.length > 0;
 }
 
 function isMetrics(value) {
@@ -291,8 +302,15 @@ function runGit(repoRoot, args) {
   return result.stdout.trim();
 }
 
-function busyResult(paths) {
-  return { ok: false, code: "LOCK_BUSY", mode: "read-only", paths };
+function busyResult(paths, lock) {
+  return {
+    ok: false,
+    code: "LOCK_BUSY",
+    mode: "read-only",
+    lockAttempts: lock.lockAttempts,
+    lockWaitMs: lock.lockWaitMs,
+    paths,
+  };
 }
 
 function readOnlyResult(paths, reason, state) {

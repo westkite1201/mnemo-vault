@@ -122,6 +122,43 @@ test("loadLearningState quarantines malformed canonical state and becomes read-o
   }
 });
 
+test("loadLearningState quarantines malformed individual pitfalls and becomes read-only", async () => {
+  const fixture = await makeFixture();
+  try {
+    const initialized = await initializePilot({ repoRoot: fixture.repo });
+    await writeFile(initialized.paths.pitfallsPath, JSON.stringify({
+      schema: PITFALLS_SCHEMA,
+      pitfalls: [{ not: "a pitfall" }],
+    }), "utf8");
+
+    const state = await loadLearningState(fixture.repo);
+
+    assert.equal(state.mode, "read-only");
+    await assert.rejects(() => readFile(initialized.paths.pitfallsPath, "utf8"), /ENOENT/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("loadLearningState quarantines a symlinked events file without touching its target", async () => {
+  const fixture = await makeFixture();
+  try {
+    const initialized = await initializePilot({ repoRoot: fixture.repo });
+    const outsideEvents = join(fixture.root, "outside-events.jsonl");
+    await writeFile(outsideEvents, "outside state remains unchanged\n", "utf8");
+    await rm(initialized.paths.eventsPath);
+    await symlink(outsideEvents, initialized.paths.eventsPath);
+
+    const state = await loadLearningState(fixture.repo);
+
+    assert.equal(state.mode, "read-only");
+    assert.equal(await readFile(outsideEvents, "utf8"), "outside state remains unchanged\n");
+    await assert.rejects(() => readFile(initialized.paths.eventsPath, "utf8"), /ENOENT/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("initializePilot returns a typed busy result when another live lock owns state", async () => {
   const fixture = await makeFixture();
   try {
@@ -129,12 +166,12 @@ test("initializePilot returns a typed busy result when another live lock owns st
     await mkdir(join(directory, ".lock"), { recursive: true });
     const result = await initializePilot({ repoRoot: fixture.repo });
 
-    assert.deepEqual(result, {
-      ok: false,
-      code: "LOCK_BUSY",
-      mode: "read-only",
-      paths: learningPaths(fixture.repo),
-    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "LOCK_BUSY");
+    assert.equal(result.mode, "read-only");
+    assert.deepEqual(result.paths, learningPaths(fixture.repo));
+    assert.ok(result.lockWaitMs <= 250);
+    assert.ok(result.lockAttempts <= 11);
     await assert.rejects(() => readFile(join(directory, "pilot.json"), "utf8"), /ENOENT/);
   } finally {
     await fixture.cleanup();
@@ -173,6 +210,36 @@ test("redaction policy rejects malformed active rules and redacts persisted text
     assert.equal(result.redactedCount, 1);
     assert.deepEqual(result.redactedCategories, ["credential"]);
     assert.equal(result.redactionSkipped, 1);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("redaction policy rejects malformed JSON", async () => {
+  const fixture = await makeFixture();
+  try {
+    const invalidPolicy = join(fixture.root, "invalid-json-rules.json");
+    await writeFile(invalidPolicy, "{", "utf8");
+    await assert.rejects(() => loadRedactionPolicy({ configPath: invalidPolicy }), /redaction policy/i);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("redaction treats a policy mask as literal text", async () => {
+  const fixture = await makeFixture();
+  try {
+    const policyPath = join(fixture.root, "literal-mask-rules.json");
+    await writeFile(policyPath, JSON.stringify({
+      rules: [{ id: "secret", pattern: "TOPSECRET", mask: "$&", auto_apply: true, category: "credential" }],
+    }), "utf8");
+    const policy = await loadRedactionPolicy({ configPath: policyPath });
+
+    const result = await redactForLearningLoop("TOPSECRET", { policy });
+
+    assert.equal(result.text, "$&");
+    assert.doesNotMatch(result.text, /TOPSECRET/);
+    assert.equal(result.redactedCount, 1);
   } finally {
     await fixture.cleanup();
   }

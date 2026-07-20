@@ -36,7 +36,7 @@ export async function redactForLearningLoop(value, { policy, configPath } = {}) 
       redactionSkipped += matches.length;
       continue;
     }
-    text = text.replace(rule.regex, rule.mask);
+    text = text.replace(rule.regex, () => rule.mask);
     redactedCount += matches.length;
     categories.add(rule.category);
   }
@@ -75,7 +75,7 @@ function compileRule(rule, index) {
   return {
     autoApply,
     category: safeCategory(rule.category),
-    mask: typeof rule.mask === "string" && rule.mask.length > 0 ? rule.mask : `<REDACTED:${rule.id || "secret"}>`,
+    mask: removeControls(typeof rule.mask === "string" && rule.mask.length > 0 ? rule.mask : `<REDACTED:${rule.id || "secret"}>`),
     regex,
   };
 }
