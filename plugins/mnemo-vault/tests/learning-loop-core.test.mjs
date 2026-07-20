@@ -309,6 +309,13 @@ test("redaction policy rejects an empty rule set without preserving secrets", as
   }
 });
 
+test("redaction rejects an injected empty policy without preserving secrets", async () => {
+  await assert.rejects(
+    () => redactForLearningLoop("TOPSECRET", { policy: { rules: [] } }),
+    /redaction policy/i
+  );
+});
+
 test("redaction policy rejects a rule set with no active redaction", async () => {
   const fixture = await makeFixture();
   try {

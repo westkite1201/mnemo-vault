@@ -6,6 +6,7 @@ const MAX_PERSISTED_TEXT_LENGTH = 240;
 const REDACTION_POLICY_SCHEMA = "mnemo-vault/redaction-rules/v1";
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const defaultConfigPath = join(scriptDirectory, "..", "config", "redaction-rules.json");
+const validatedPolicyRules = new WeakMap();
 
 export async function loadRedactionPolicy({ configPath = defaultConfigPath } = {}) {
   let parsed;
@@ -23,17 +24,21 @@ export async function loadRedactionPolicy({ configPath = defaultConfigPath } = {
   if (!rules.some((rule) => rule.autoApply)) {
     throw new Error("redaction policy is malformed: at least one active rule is required");
   }
-  return { configPath, rules };
+  const policy = { configPath, rules };
+  validatedPolicyRules.set(policy, rules);
+  return policy;
 }
 
 export async function redactForLearningLoop(value, { policy, configPath } = {}) {
   const activePolicy = policy || await loadRedactionPolicy({ configPath });
+  const rules = validatedPolicyRules.get(activePolicy);
+  if (!rules) throw new Error("redaction policy must be loaded by loadRedactionPolicy");
   let text = removeControls(String(value ?? ""));
   let redactedCount = 0;
   let redactionSkipped = 0;
   const categories = new Set();
 
-  for (const rule of activePolicy.rules) {
+  for (const rule of rules) {
     const matches = text.match(rule.regex);
     if (!matches || matches.length === 0) continue;
     if (!rule.autoApply) {
