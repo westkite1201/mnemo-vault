@@ -12,6 +12,7 @@ export const EVENT_SCHEMA = "mnemo-vault/learning-loop-event/v1";
 const LOCK_RETRY_MS = 25;
 const LOCK_TIMEOUT_MS = 250;
 const STALE_LOCK_AGE_MS = 5 * 60 * 1000;
+const RECLAIM_GUARD_PREFIX = ".reclaim-lock";
 
 class StateIdentityChangedError extends Error {
   constructor() {
@@ -322,13 +323,7 @@ async function createLockOwner(lockPath, stateDirectory, lockAttempts, startedAt
   await assertStateDirectoryIdentity(stateDirectory);
   const lockInfo = await statIfExists(lockPath);
   if (!lockInfo || lockInfo.isSymbolicLink() || !lockInfo.isDirectory()) throw new LockOwnershipLostError();
-  const owner = {
-    token: randomUUID(),
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-    startedEpochMs: Date.now(),
-    startedMonotonicMs: Number(process.hrtime.bigint() / 1_000_000n),
-  };
+  const owner = newOwnerRecord();
   const ownerPath = join(lockPath, "owner.json");
   await writeFile(ownerPath, `${JSON.stringify(owner)}\n`, "utf8");
   const operation = { lockPath, ownerPath, token: owner.token, stateDirectory, lockAttempts, startedAt };
@@ -344,8 +339,8 @@ async function reclaimStaleLock(lockPath, stateDirectory, onReclaimGuardAcquired
     return false;
   }
   const observedOwner = await readLockOwner(join(lockPath, "owner.json"), stateDirectory);
-  const guardPath = await acquireReclaimGuard(stateDirectory);
-  if (!guardPath) return false;
+  const guard = await acquireReclaimGuard(stateDirectory);
+  if (!guard) return false;
   try {
     await onReclaimGuardAcquired?.();
     await assertStateDirectoryIdentity(stateDirectory);
@@ -369,27 +364,100 @@ async function reclaimStaleLock(lockPath, stateDirectory, onReclaimGuardAcquired
     await assertStateDirectoryIdentity(stateDirectory);
     return true;
   } finally {
-    await releaseReclaimGuard(guardPath, stateDirectory);
+    await releaseReclaimGuard(guard);
   }
 }
 
 async function acquireReclaimGuard(stateDirectory) {
-  const guardPath = join(stateDirectory.fdRoot, ".reclaim-lock");
+  const reclaimedGuardPath = await findReclaimedGuard(stateDirectory);
+  if (reclaimedGuardPath === null) return null;
+  if (reclaimedGuardPath) return await claimStaleReclaimGuard(reclaimedGuardPath, stateDirectory);
+
+  const guardPath = join(stateDirectory.fdRoot, RECLAIM_GUARD_PREFIX);
   await assertStateDirectoryIdentity(stateDirectory);
   try {
     await mkdir(guardPath, { recursive: false });
-    await assertStateDirectoryIdentity(stateDirectory);
-    return guardPath;
+    return await createReclaimGuardOwner(guardPath, stateDirectory);
   } catch (error) {
-    if (error?.code === "EEXIST") return "";
+    if (error?.code === "EEXIST") return await claimStaleReclaimGuard(guardPath, stateDirectory);
     throw error;
   }
 }
 
-async function releaseReclaimGuard(guardPath, stateDirectory) {
+async function findReclaimedGuard(stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  const entries = (await readdir(stateDirectory.fdRoot)).filter((name) => name.startsWith(`${RECLAIM_GUARD_PREFIX}.reclaimed-`));
+  if (entries.length === 0) return "";
+  if (entries.length === 1) return join(stateDirectory.fdRoot, entries[0]);
+  return null;
+}
+
+async function claimStaleReclaimGuard(guardPath, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  const observedGuard = await statIfExists(guardPath);
+  if (!isStaleGuardDirectory(observedGuard)) return null;
+  const observedOwner = await readLockOwner(join(guardPath, "owner.json"), stateDirectory);
+  if (observedOwner && isPidLive(observedOwner.pid)) return null;
+
+  await assertStateDirectoryIdentity(stateDirectory);
+  const currentGuard = await statIfExists(guardPath);
+  const currentOwner = await readLockOwner(join(guardPath, "owner.json"), stateDirectory);
+  if (!currentGuard || !sameFileIdentity(observedGuard, currentGuard)
+    || lockOwnerFingerprint(observedOwner) !== lockOwnerFingerprint(currentOwner)
+    || !isStaleGuardDirectory(currentGuard)
+    || (currentOwner && isPidLive(currentOwner.pid))) {
+    return null;
+  }
+
+  const reclaimedPath = join(stateDirectory.fdRoot, `${RECLAIM_GUARD_PREFIX}.reclaimed-${randomUUID()}`);
   try {
     await assertStateDirectoryIdentity(stateDirectory);
-    await rmdir(guardPath);
+    await rename(guardPath, reclaimedPath);
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR" || error?.code === "EEXIST") return null;
+    throw error;
+  }
+  try {
+    return await createReclaimGuardOwner(reclaimedPath, stateDirectory);
+  } catch (error) {
+    if (error?.code === "ENOENT" || error instanceof LockOwnershipLostError) return null;
+    throw error;
+  }
+}
+
+function isStaleGuardDirectory(info) {
+  return Boolean(info && !info.isSymbolicLink() && info.isDirectory() && Date.now() - info.mtimeMs > STALE_LOCK_AGE_MS);
+}
+
+async function createReclaimGuardOwner(guardPath, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  const guardInfo = await statIfExists(guardPath);
+  if (!guardInfo || guardInfo.isSymbolicLink() || !guardInfo.isDirectory()) throw new LockOwnershipLostError();
+  const owner = newOwnerRecord();
+  const ownerPath = join(guardPath, "owner.json");
+  await writeFile(ownerPath, `${JSON.stringify(owner)}\n`, "utf8");
+  const guard = { guardPath, ownerPath, token: owner.token, stateDirectory };
+  await assertReclaimGuardOwnership(guard);
+  return guard;
+}
+
+async function assertReclaimGuardOwnership(guard) {
+  await assertStateDirectoryIdentity(guard.stateDirectory);
+  const owner = await readLockOwner(guard.ownerPath, guard.stateDirectory);
+  if (!owner || owner.token !== guard.token) throw new LockOwnershipLostError();
+}
+
+async function releaseReclaimGuard(guard) {
+  try {
+    await assertReclaimGuardOwnership(guard);
+  } catch (error) {
+    if (error instanceof StateIdentityChangedError || error instanceof LockOwnershipLostError) return;
+    throw error;
+  }
+  await rm(guard.ownerPath, { force: true });
+  await assertStateDirectoryIdentity(guard.stateDirectory);
+  try {
+    await rmdir(guard.guardPath);
   } catch (error) {
     if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR" && error?.code !== "ENOTEMPTY") throw error;
   }
@@ -407,6 +475,16 @@ function isPidLive(pid) {
   } catch (error) {
     return error?.code === "EPERM";
   }
+}
+
+function newOwnerRecord() {
+  return {
+    token: randomUUID(),
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    startedEpochMs: Date.now(),
+    startedMonotonicMs: Number(process.hrtime.bigint() / 1_000_000n),
+  };
 }
 
 async function assertOperationOwnership(operation) {
