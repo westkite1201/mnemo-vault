@@ -136,6 +136,23 @@ stateTest("loadLearningState quarantines malformed canonical state and becomes r
   }
 });
 
+stateTest("loadLearningState releases its owned lock after a corrupt read-only result", async () => {
+  const fixture = await makeFixture();
+  try {
+    const initialized = await initializePilot({ repoRoot: fixture.repo });
+    await writeFile(initialized.paths.pitfallsPath, "{ not json", "utf8");
+
+    const first = await loadLearningState(fixture.repo);
+    const second = await loadLearningState(fixture.repo);
+
+    assert.equal(first.mode, "read-only");
+    assert.notEqual(second.code, "LOCK_BUSY");
+    await assert.rejects(() => readFile(join(initialized.paths.directory, ".lock", "owner.json"), "utf8"), /ENOENT/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 stateTest("loadLearningState quarantines malformed individual pitfalls and becomes read-only", async () => {
   const fixture = await makeFixture();
   try {

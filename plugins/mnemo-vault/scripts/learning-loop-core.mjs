@@ -66,7 +66,6 @@ export async function initializePilot({ repoRoot, now, onLockAcquired } = {}) {
 
   let stateDirectory;
   let operation;
-  let succeeded = false;
   try {
     stateDirectory = await openStateDirectory(paths.directory);
     if (!stateDirectory) return safetyUnsupportedResult(paths);
@@ -96,14 +95,13 @@ export async function initializePilot({ repoRoot, now, onLockAcquired } = {}) {
     if (!inspection.state.metrics) await writeJsonAtomic(localPaths.metricsPath, metrics, operation);
     await writeTextAtomic(localPaths.markdownPath, renderPitfallsMarkdown(pitfalls), operation);
 
-    succeeded = true;
     return { pilot, paths };
   } catch (error) {
     if (error instanceof StateIdentityChangedError) return identityChangedResult(paths);
     if (error instanceof LockOwnershipLostError) return lockOwnershipLostResult(paths);
     throw error;
   } finally {
-    if (succeeded && operation?.token) await releaseOwnedLock(operation);
+    if (operation?.token) await releaseOwnedLock(operation);
     await closeStateDirectory(stateDirectory);
   }
 }
@@ -117,7 +115,6 @@ export async function loadLearningState(repoRoot, { onLockAcquired } = {}) {
 
   let stateDirectory;
   let operation;
-  let succeeded = false;
   try {
     stateDirectory = await openStateDirectory(paths.directory);
     if (!stateDirectory) return safetyUnsupportedResult(paths);
@@ -136,14 +133,13 @@ export async function loadLearningState(repoRoot, { onLockAcquired } = {}) {
     if (!inspection.state.pilot || !inspection.state.pitfalls || !inspection.state.metrics) {
       return readOnlyResult(paths, "NOT_INITIALIZED", inspection.state);
     }
-    succeeded = true;
     return { mode: "read-write", state: inspection.state, paths };
   } catch (error) {
     if (error instanceof StateIdentityChangedError) return identityChangedResult(paths);
     if (error instanceof LockOwnershipLostError) return lockOwnershipLostResult(paths);
     throw error;
   } finally {
-    if (succeeded && operation?.token) await releaseOwnedLock(operation);
+    if (operation?.token) await releaseOwnedLock(operation);
     await closeStateDirectory(stateDirectory);
   }
 }
