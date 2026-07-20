@@ -142,7 +142,7 @@ test("initializePilot returns a typed busy result when another live lock owns st
 });
 
 test("path and phase helpers reject unsafe paths and classify pilot phases", () => {
-  for (const input of ["/absolute", "C:\\absolute", "..", "nested/../escape", "bad\0path", "."]) {
+  for (const input of ["/absolute", "C:\\absolute", "C:relative", "..", "nested/../escape", "bad\0path", "."]) {
     assert.throws(() => normalizeRepoRelativePath(input));
   }
   assert.equal(normalizeRepoRelativePath("notes/task-1.json"), "notes/task-1.json");

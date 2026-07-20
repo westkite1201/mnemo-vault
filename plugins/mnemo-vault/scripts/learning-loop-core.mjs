@@ -37,7 +37,7 @@ export function normalizeRepoRelativePath(input) {
   if (input.includes("\0")) {
     throw new Error("relative path must not contain a NUL byte");
   }
-  if (isAbsolute(input) || win32.isAbsolute(input)) {
+  if (isAbsolute(input) || win32.isAbsolute(input) || /^[a-zA-Z]:/.test(input)) {
     throw new Error("absolute paths are not allowed");
   }
 
