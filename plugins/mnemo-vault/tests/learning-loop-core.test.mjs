@@ -281,6 +281,37 @@ stateTest("initializePilot keeps a stale lock with a live owner busy", async () 
   }
 });
 
+stateTest("a stale-lock reclaimer cannot rename a replacement owner observed after its guard", async () => {
+  const fixture = await makeFixture();
+  try {
+    const lockPath = join(fixture.repo, ".mnemo", ".lock");
+    await mkdir(lockPath, { recursive: true });
+    const staleAt = new Date(Date.now() - (5 * 60 * 1000) - 1);
+    await utimes(lockPath, staleAt, staleAt);
+    const replacementOwner = {
+      token: "replacement-owner",
+      pid: process.pid,
+      startedAt: "2026-07-20T00:00:00.000Z",
+      startedMonotonicMs: 0,
+    };
+
+    const result = await initializePilot({
+      repoRoot: fixture.repo,
+      onReclaimGuardAcquired: async () => {
+        await rm(lockPath, { recursive: true, force: true });
+        await mkdir(lockPath);
+        await writeFile(join(lockPath, "owner.json"), JSON.stringify(replacementOwner), "utf8");
+      },
+    });
+
+    assert.equal(result.code, "LOCK_BUSY");
+    assert.deepEqual(JSON.parse(await readFile(join(lockPath, "owner.json"), "utf8")), replacementOwner);
+    await assert.rejects(() => readFile(join(fixture.repo, ".mnemo", "pilot.json"), "utf8"), /ENOENT/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 stateTest("initializePilot does not write after its lock owner is replaced", async () => {
   const fixture = await makeFixture();
   try {

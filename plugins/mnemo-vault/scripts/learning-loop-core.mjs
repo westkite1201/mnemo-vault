@@ -59,7 +59,7 @@ export function normalizeRepoRelativePath(input) {
   return normalized.join("/");
 }
 
-export async function initializePilot({ repoRoot, now, onLockAcquired } = {}) {
+export async function initializePilot({ repoRoot, now, onLockAcquired, onReclaimGuardAcquired } = {}) {
   const paths = learningPaths(repoRoot);
   if (!(await supportsSecureStateDirectory(paths.repoRoot))) return safetyUnsupportedResult(paths);
   await ensureStateDirectory(paths.directory);
@@ -69,7 +69,7 @@ export async function initializePilot({ repoRoot, now, onLockAcquired } = {}) {
   try {
     stateDirectory = await openStateDirectory(paths.directory);
     if (!stateDirectory) return safetyUnsupportedResult(paths);
-    operation = await acquireLock(stateDirectory);
+    operation = await acquireLock(stateDirectory, { onReclaimGuardAcquired });
     if (operation.identityChanged) return identityChangedResult(paths);
     if (!operation.lockPath) return busyResult(paths, operation);
 
@@ -106,7 +106,7 @@ export async function initializePilot({ repoRoot, now, onLockAcquired } = {}) {
   }
 }
 
-export async function loadLearningState(repoRoot, { onLockAcquired } = {}) {
+export async function loadLearningState(repoRoot, { onLockAcquired, onReclaimGuardAcquired } = {}) {
   const paths = learningPaths(repoRoot);
   if (!(await supportsSecureStateDirectory(paths.repoRoot))) return safetyUnsupportedResult(paths);
   const existing = await statIfExists(paths.directory);
@@ -118,7 +118,7 @@ export async function loadLearningState(repoRoot, { onLockAcquired } = {}) {
   try {
     stateDirectory = await openStateDirectory(paths.directory);
     if (!stateDirectory) return safetyUnsupportedResult(paths);
-    operation = await acquireLock(stateDirectory);
+    operation = await acquireLock(stateDirectory, { onReclaimGuardAcquired });
     if (operation.identityChanged) return identityChangedResult(paths);
     if (!operation.lockPath) return busyResult(paths, operation);
 
@@ -295,7 +295,7 @@ async function closeStateDirectory(stateDirectory) {
   await stateDirectory?.handle.close();
 }
 
-async function acquireLock(stateDirectory) {
+async function acquireLock(stateDirectory, { onReclaimGuardAcquired } = {}) {
   const lockPath = join(stateDirectory.fdRoot, ".lock");
   const startedAt = Date.now();
   let attempts = 0;
@@ -310,7 +310,7 @@ async function acquireLock(stateDirectory) {
       if (error instanceof StateIdentityChangedError) return identityChangedLock(attempts, startedAt);
       if (error instanceof LockOwnershipLostError) throw error;
       if (error?.code !== "EEXIST") throw error;
-      if (await reclaimStaleLock(lockPath, stateDirectory)) continue;
+      if (await reclaimStaleLock(lockPath, stateDirectory, onReclaimGuardAcquired)) continue;
       const remainingMs = startedAt + LOCK_TIMEOUT_MS - Date.now();
       if (remainingMs <= 0) return busyLock(attempts, startedAt);
       await delay(Math.min(LOCK_RETRY_MS, remainingMs));
@@ -336,24 +336,67 @@ async function createLockOwner(lockPath, stateDirectory, lockAttempts, startedAt
   return operation;
 }
 
-async function reclaimStaleLock(lockPath, stateDirectory) {
+async function reclaimStaleLock(lockPath, stateDirectory, onReclaimGuardAcquired) {
   await assertStateDirectoryIdentity(stateDirectory);
-  const before = await statIfExists(lockPath);
-  if (!before || before.isSymbolicLink() || !before.isDirectory() || Date.now() - before.mtimeMs <= STALE_LOCK_AGE_MS) {
+  const observedLock = await statIfExists(lockPath);
+  if (!observedLock || observedLock.isSymbolicLink() || !observedLock.isDirectory()
+    || Date.now() - observedLock.mtimeMs <= STALE_LOCK_AGE_MS) {
     return false;
   }
-  const owner = await readLockOwner(join(lockPath, "owner.json"), stateDirectory);
-  if (owner && isPidLive(owner.pid)) return false;
-  await assertStateDirectoryIdentity(stateDirectory);
-  const reclaimedPath = join(stateDirectory.fdRoot, `.lock.reclaimed-${randomUUID()}`);
+  const observedOwner = await readLockOwner(join(lockPath, "owner.json"), stateDirectory);
+  const guardPath = await acquireReclaimGuard(stateDirectory);
+  if (!guardPath) return false;
   try {
-    await rename(lockPath, reclaimedPath);
+    await onReclaimGuardAcquired?.();
+    await assertStateDirectoryIdentity(stateDirectory);
+    const currentLock = await statIfExists(lockPath);
+    const currentOwner = await readLockOwner(join(lockPath, "owner.json"), stateDirectory);
+    if (!currentLock || currentLock.isSymbolicLink() || !currentLock.isDirectory()
+      || !sameFileIdentity(observedLock, currentLock)
+      || lockOwnerFingerprint(observedOwner) !== lockOwnerFingerprint(currentOwner)
+      || Date.now() - currentLock.mtimeMs <= STALE_LOCK_AGE_MS
+      || (currentOwner && isPidLive(currentOwner.pid))) {
+      return false;
+    }
+    await assertStateDirectoryIdentity(stateDirectory);
+    const reclaimedPath = join(stateDirectory.fdRoot, `.lock.reclaimed-${randomUUID()}`);
+    try {
+      await rename(lockPath, reclaimedPath);
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "EEXIST" || error?.code === "ENOTDIR") return false;
+      throw error;
+    }
+    await assertStateDirectoryIdentity(stateDirectory);
+    return true;
+  } finally {
+    await releaseReclaimGuard(guardPath, stateDirectory);
+  }
+}
+
+async function acquireReclaimGuard(stateDirectory) {
+  const guardPath = join(stateDirectory.fdRoot, ".reclaim-lock");
+  await assertStateDirectoryIdentity(stateDirectory);
+  try {
+    await mkdir(guardPath, { recursive: false });
+    await assertStateDirectoryIdentity(stateDirectory);
+    return guardPath;
   } catch (error) {
-    if (error?.code === "ENOENT" || error?.code === "EEXIST" || error?.code === "ENOTDIR") return false;
+    if (error?.code === "EEXIST") return "";
     throw error;
   }
-  await assertStateDirectoryIdentity(stateDirectory);
-  return true;
+}
+
+async function releaseReclaimGuard(guardPath, stateDirectory) {
+  try {
+    await assertStateDirectoryIdentity(stateDirectory);
+    await rmdir(guardPath);
+  } catch (error) {
+    if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR" && error?.code !== "ENOTEMPTY") throw error;
+  }
+}
+
+function lockOwnerFingerprint(owner) {
+  return owner ? `${owner.token}\n${owner.pid}` : "";
 }
 
 function isPidLive(pid) {
