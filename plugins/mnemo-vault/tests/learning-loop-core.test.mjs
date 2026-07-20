@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -17,6 +16,8 @@ import {
   phaseForTaskNumber,
 } from "../scripts/learning-loop-core.mjs";
 import { loadRedactionPolicy, redactForLearningLoop } from "../scripts/learning-loop-redaction.mjs";
+
+const stateTest = process.platform === "linux" ? test : test.skip;
 
 async function makeFixture() {
   const root = await mkdtemp(join(tmpdir(), "mnemo-learning-loop-test-"));
@@ -39,7 +40,19 @@ async function gitExclude(repo) {
   return output.startsWith("/") ? output : join(repo, output);
 }
 
-test("initializePilot creates safe local state and Git local exclusion", async () => {
+test("initializePilot fails closed when the platform cannot traverse a verified fd-root", { skip: process.platform === "linux" }, async () => {
+  const fixture = await makeFixture();
+  try {
+    const result = await initializePilot({ repoRoot: fixture.repo });
+    assert.equal(result.mode, "read-only");
+    assert.equal(result.reason, "SECURE_STATE_UNSUPPORTED");
+    await assert.rejects(() => readFile(join(fixture.repo, ".mnemo", "pilot.json"), "utf8"), /ENOENT/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+stateTest("initializePilot creates safe local state and Git local exclusion", async () => {
   const fixture = await makeFixture();
   try {
     const startedAt = "2026-07-20T00:00:00.000Z";
@@ -77,7 +90,7 @@ test("initializePilot creates safe local state and Git local exclusion", async (
   }
 });
 
-test("initializePilot is idempotent and does not duplicate an existing local exclusion", async () => {
+stateTest("initializePilot is idempotent and does not duplicate an existing local exclusion", async () => {
   const fixture = await makeFixture();
   try {
     const excludePath = await gitExclude(fixture.repo);
@@ -92,7 +105,7 @@ test("initializePilot is idempotent and does not duplicate an existing local exc
   }
 });
 
-test("initializePilot rejects a symlinked state directory", async () => {
+stateTest("initializePilot rejects a symlinked state directory", async () => {
   const fixture = await makeFixture();
   try {
     const outside = join(fixture.root, "outside");
@@ -104,7 +117,7 @@ test("initializePilot rejects a symlinked state directory", async () => {
   }
 });
 
-test("loadLearningState quarantines malformed canonical state and becomes read-only", async () => {
+stateTest("loadLearningState quarantines malformed canonical state and becomes read-only", async () => {
   const fixture = await makeFixture();
   try {
     const initialized = await initializePilot({ repoRoot: fixture.repo });
@@ -123,7 +136,7 @@ test("loadLearningState quarantines malformed canonical state and becomes read-o
   }
 });
 
-test("loadLearningState quarantines malformed individual pitfalls and becomes read-only", async () => {
+stateTest("loadLearningState quarantines malformed individual pitfalls and becomes read-only", async () => {
   const fixture = await makeFixture();
   try {
     const initialized = await initializePilot({ repoRoot: fixture.repo });
@@ -141,7 +154,7 @@ test("loadLearningState quarantines malformed individual pitfalls and becomes re
   }
 });
 
-test("loadLearningState quarantines a symlinked events file without touching its target", async () => {
+stateTest("loadLearningState quarantines a symlinked events file without touching its target", async () => {
   const fixture = await makeFixture();
   try {
     const initialized = await initializePilot({ repoRoot: fixture.repo });
@@ -160,7 +173,7 @@ test("loadLearningState quarantines a symlinked events file without touching its
   }
 });
 
-test("initializePilot returns a typed busy result when another live lock owns state", async () => {
+stateTest("initializePilot returns a typed busy result when another live lock owns state", async () => {
   const fixture = await makeFixture();
   try {
     const directory = join(fixture.repo, ".mnemo");
@@ -179,7 +192,7 @@ test("initializePilot returns a typed busy result when another live lock owns st
   }
 });
 
-test("initializePilot recovers an empty stale lock", async () => {
+stateTest("initializePilot recovers an empty stale lock", async () => {
   const fixture = await makeFixture();
   try {
     const lockPath = join(fixture.repo, ".mnemo", ".lock");
@@ -196,7 +209,7 @@ test("initializePilot recovers an empty stale lock", async () => {
   }
 });
 
-test("initializePilot fails closed when the state directory is replaced before a write", async () => {
+stateTest("initializePilot fails closed when the state directory is replaced before a write", async () => {
   const fixture = await makeFixture();
   try {
     const stateDirectory = join(fixture.repo, ".mnemo");
@@ -206,10 +219,15 @@ test("initializePilot fails closed when the state directory is replaced before a
 
     const result = await initializePilot({
       repoRoot: fixture.repo,
-      now: () => {
-        rmSync(stateDirectory, { recursive: true, force: true });
-        symlinkSync(outside, stateDirectory);
-        return "2026-07-20T00:00:00.000Z";
+      onLockAcquired: async ({ token }) => {
+        const owner = JSON.parse(await readFile(join(stateDirectory, ".lock", "owner.json"), "utf8"));
+        assert.equal(owner.token, token);
+        assert.equal(owner.pid, process.pid);
+        assert.equal(typeof owner.startedAt, "string");
+        assert.equal(typeof owner.startedEpochMs, "number");
+        assert.equal(typeof owner.startedMonotonicMs, "number");
+        await rm(stateDirectory, { recursive: true, force: true });
+        await symlink(outside, stateDirectory);
       },
     });
 
@@ -221,7 +239,57 @@ test("initializePilot fails closed when the state directory is replaced before a
   }
 });
 
-test("loadLearningState does not follow a state directory replaced between initialization and load", async () => {
+stateTest("initializePilot keeps a stale lock with a live owner busy", async () => {
+  const fixture = await makeFixture();
+  try {
+    const lockPath = join(fixture.repo, ".mnemo", ".lock");
+    await mkdir(lockPath, { recursive: true });
+    const owner = {
+      token: "live-owner",
+      pid: process.pid,
+      startedAt: "2026-07-20T00:00:00.000Z",
+      startedMonotonicMs: 0,
+    };
+    await writeFile(join(lockPath, "owner.json"), JSON.stringify(owner), "utf8");
+    const staleAt = new Date(Date.now() - (5 * 60 * 1000) - 1);
+    await utimes(lockPath, staleAt, staleAt);
+
+    const result = await initializePilot({ repoRoot: fixture.repo });
+
+    assert.equal(result.code, "LOCK_BUSY");
+    assert.equal(result.lockWaitMs <= 250, true);
+    assert.deepEqual(JSON.parse(await readFile(join(lockPath, "owner.json"), "utf8")), owner);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+stateTest("initializePilot does not write after its lock owner is replaced", async () => {
+  const fixture = await makeFixture();
+  try {
+    const lockPath = join(fixture.repo, ".mnemo", ".lock");
+    const result = await initializePilot({
+      repoRoot: fixture.repo,
+      onLockAcquired: async () => {
+        await rm(lockPath, { recursive: true, force: true });
+        await mkdir(lockPath);
+        await writeFile(join(lockPath, "owner.json"), JSON.stringify({
+          token: "replacement-owner",
+          pid: process.pid,
+          startedAt: "2026-07-20T00:00:00.000Z",
+          startedMonotonicMs: 0,
+        }), "utf8");
+      },
+    });
+
+    assert.equal(result.mode, "read-only");
+    await assert.rejects(() => readFile(join(fixture.repo, ".mnemo", "pilot.json"), "utf8"), /ENOENT/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+stateTest("loadLearningState does not follow a state directory replaced between initialization and load", async () => {
   const fixture = await makeFixture();
   try {
     const initialized = await initializePilot({ repoRoot: fixture.repo });

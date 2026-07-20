@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 
 export const PILOT_SCHEMA = "mnemo-vault/learning-loop-pilot/v1";
@@ -16,6 +16,12 @@ const STALE_LOCK_AGE_MS = 5 * 60 * 1000;
 class StateIdentityChangedError extends Error {
   constructor() {
     super(".mnemo state directory identity changed");
+  }
+}
+
+class LockOwnershipLostError extends Error {
+  constructor() {
+    super(".mnemo lock ownership changed");
   }
 }
 
@@ -39,107 +45,121 @@ export function phaseForTaskNumber(number) {
 }
 
 export function normalizeRepoRelativePath(input) {
-  if (typeof input !== "string" || input.length === 0) {
-    throw new Error("relative path is required");
-  }
-  if (input.includes("\0")) {
-    throw new Error("relative path must not contain a NUL byte");
-  }
+  if (typeof input !== "string" || input.length === 0) throw new Error("relative path is required");
+  if (input.includes("\0")) throw new Error("relative path must not contain a NUL byte");
   if (isAbsolute(input) || win32.isAbsolute(input) || /^[a-zA-Z]:/.test(input)) {
     throw new Error("absolute paths are not allowed");
   }
-
   const segments = input.split(/[\\/]/);
-  if (segments.length === 0 || segments.some((segment) => segment === "." || segment === "..")) {
+  if (segments.some((segment) => segment === "." || segment === "..")) {
     throw new Error("path traversal is not allowed");
   }
   const normalized = segments.filter(Boolean);
-  if (normalized.length === 0) {
-    throw new Error("relative path is required");
-  }
+  if (normalized.length === 0) throw new Error("relative path is required");
   return normalized.join("/");
 }
 
-export async function initializePilot({ repoRoot, now } = {}) {
+export async function initializePilot({ repoRoot, now, onLockAcquired } = {}) {
   const paths = learningPaths(repoRoot);
+  if (!(await supportsSecureStateDirectory(paths.repoRoot))) return safetyUnsupportedResult(paths);
   await ensureStateDirectory(paths.directory);
+
   let stateDirectory;
-  let lock;
+  let operation;
+  let succeeded = false;
   try {
     stateDirectory = await openStateDirectory(paths.directory);
-    lock = await acquireLock(stateDirectory);
-    if (lock.identityChanged) return identityChangedResult(paths);
-    if (!lock.lockPath) return busyResult(paths, lock);
+    if (!stateDirectory) return safetyUnsupportedResult(paths);
+    operation = await acquireLock(stateDirectory);
+    if (operation.identityChanged) return identityChangedResult(paths);
+    if (!operation.lockPath) return busyResult(paths, operation);
 
+    await onLockAcquired?.({ token: operation.token });
+    await assertOperationOwnership(operation);
     const localPaths = pathsForStateDirectory(paths, stateDirectory);
-    const inspection = await inspectCanonicalState(localPaths, stateDirectory);
+    const inspection = await inspectCanonicalState(localPaths, operation);
     if (inspection.invalidPaths.length > 0) {
-      await quarantineInvalidState(inspection.invalidPaths, stateDirectory);
+      await quarantineInvalidState(inspection.invalidPaths, operation);
       return readOnlyResult(paths, "CORRUPT_STATE", inspection.state);
     }
 
+    await assertOperationOwnership(operation);
     await ensureGitExclude(paths.gitExcludePath);
+    await assertOperationOwnership(operation);
     const pilot = inspection.state.pilot || createPilot(paths.repoRoot, now);
     const pitfalls = inspection.state.pitfalls || { schema: PITFALLS_SCHEMA, pitfalls: [] };
     const metrics = inspection.state.metrics || createMetrics();
 
-    if (!inspection.state.pilot) await writeJsonAtomic(localPaths.pilotPath, pilot, stateDirectory);
-    if (!inspection.state.events) await writeTextAtomic(localPaths.eventsPath, "", stateDirectory);
-    if (!inspection.state.pitfalls) await writeJsonAtomic(localPaths.pitfallsPath, pitfalls, stateDirectory);
-    if (!inspection.state.metrics) await writeJsonAtomic(localPaths.metricsPath, metrics, stateDirectory);
-    await writeTextAtomic(localPaths.markdownPath, renderPitfallsMarkdown(pitfalls), stateDirectory);
+    if (!inspection.state.pilot) await writeJsonAtomic(localPaths.pilotPath, pilot, operation);
+    if (!inspection.state.events) await writeTextAtomic(localPaths.eventsPath, "", operation);
+    if (!inspection.state.pitfalls) await writeJsonAtomic(localPaths.pitfallsPath, pitfalls, operation);
+    if (!inspection.state.metrics) await writeJsonAtomic(localPaths.metricsPath, metrics, operation);
+    await writeTextAtomic(localPaths.markdownPath, renderPitfallsMarkdown(pitfalls), operation);
 
+    succeeded = true;
     return { pilot, paths };
   } catch (error) {
     if (error instanceof StateIdentityChangedError) return identityChangedResult(paths);
+    if (error instanceof LockOwnershipLostError) return lockOwnershipLostResult(paths);
     throw error;
   } finally {
-    if (lock?.lockPath && stateDirectory) await releaseLock(lock.lockPath, stateDirectory);
+    if (succeeded && operation?.token) await releaseOwnedLock(operation);
+    await closeStateDirectory(stateDirectory);
   }
 }
 
-export async function loadLearningState(repoRoot) {
+export async function loadLearningState(repoRoot, { onLockAcquired } = {}) {
   const paths = learningPaths(repoRoot);
-  const stateDirectory = await statIfExists(paths.directory);
-  if (!stateDirectory) return readOnlyResult(paths, "NOT_INITIALIZED", emptyState());
-  if (stateDirectory.isSymbolicLink() || !stateDirectory.isDirectory()) return identityChangedResult(paths);
-  let validatedDirectory;
-  let lock;
-  try {
-    validatedDirectory = await openStateDirectory(paths.directory);
-    lock = await acquireLock(validatedDirectory);
-    if (lock.identityChanged) return identityChangedResult(paths);
-    if (!lock.lockPath) return busyResult(paths, lock);
+  if (!(await supportsSecureStateDirectory(paths.repoRoot))) return safetyUnsupportedResult(paths);
+  const existing = await statIfExists(paths.directory);
+  if (!existing) return readOnlyResult(paths, "NOT_INITIALIZED", emptyState());
+  if (existing.isSymbolicLink() || !existing.isDirectory()) return identityChangedResult(paths);
 
-    const localPaths = pathsForStateDirectory(paths, validatedDirectory);
-    const inspection = await inspectCanonicalState(localPaths, validatedDirectory);
+  let stateDirectory;
+  let operation;
+  let succeeded = false;
+  try {
+    stateDirectory = await openStateDirectory(paths.directory);
+    if (!stateDirectory) return safetyUnsupportedResult(paths);
+    operation = await acquireLock(stateDirectory);
+    if (operation.identityChanged) return identityChangedResult(paths);
+    if (!operation.lockPath) return busyResult(paths, operation);
+
+    await onLockAcquired?.({ token: operation.token });
+    await assertOperationOwnership(operation);
+    const localPaths = pathsForStateDirectory(paths, stateDirectory);
+    const inspection = await inspectCanonicalState(localPaths, operation);
     if (inspection.invalidPaths.length > 0) {
-      await quarantineInvalidState(inspection.invalidPaths, validatedDirectory);
+      await quarantineInvalidState(inspection.invalidPaths, operation);
       return readOnlyResult(paths, "CORRUPT_STATE", inspection.state);
     }
     if (!inspection.state.pilot || !inspection.state.pitfalls || !inspection.state.metrics) {
       return readOnlyResult(paths, "NOT_INITIALIZED", inspection.state);
     }
+    succeeded = true;
     return { mode: "read-write", state: inspection.state, paths };
   } catch (error) {
     if (error instanceof StateIdentityChangedError) return identityChangedResult(paths);
+    if (error instanceof LockOwnershipLostError) return lockOwnershipLostResult(paths);
     throw error;
   } finally {
-    if (lock?.lockPath && validatedDirectory) await releaseLock(lock.lockPath, validatedDirectory);
+    if (succeeded && operation?.token) await releaseOwnedLock(operation);
+    await closeStateDirectory(stateDirectory);
   }
 }
 
-export async function writeJsonAtomic(path, value, stateDirectory) {
-  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`, stateDirectory);
+export async function writeJsonAtomic(path, value, operation) {
+  if (!operation) throw new Error("secure state lock operation is required");
+  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`, operation);
 }
 
-async function inspectCanonicalState(paths, stateDirectory) {
-  await assertStateDirectoryIdentity(stateDirectory);
-  const pilot = await inspectJsonFile(paths.pilotPath, isPilot, stateDirectory);
-  const pitfalls = await inspectJsonFile(paths.pitfallsPath, isPitfalls, stateDirectory);
-  const metrics = await inspectJsonFile(paths.metricsPath, isMetrics, stateDirectory);
-  const events = await inspectRegularFile(paths.eventsPath, stateDirectory);
-  await assertStateDirectoryIdentity(stateDirectory);
+async function inspectCanonicalState(paths, operation) {
+  await assertOperationOwnership(operation);
+  const pilot = await inspectJsonFile(paths.pilotPath, isPilot, operation);
+  const pitfalls = await inspectJsonFile(paths.pitfallsPath, isPitfalls, operation);
+  const metrics = await inspectJsonFile(paths.metricsPath, isMetrics, operation);
+  const events = await inspectRegularFile(paths.eventsPath, operation);
+  await assertOperationOwnership(operation);
   return {
     state: {
       pilot: pilot.value,
@@ -151,38 +171,32 @@ async function inspectCanonicalState(paths, stateDirectory) {
   };
 }
 
-async function inspectJsonFile(path, validator, stateDirectory) {
-  await assertStateDirectoryIdentity(stateDirectory);
-  const info = await statIfExists(path);
-  if (!info) return { path, value: null, invalid: false };
-  if (!info.isFile() || info.isSymbolicLink()) return { path, value: null, invalid: true };
+async function inspectJsonFile(path, validator, operation) {
+  const leaf = await readLeafText(path, operation.stateDirectory);
+  if (leaf.missing) return { path, value: null, invalid: false };
+  if (leaf.invalid) return { path, value: null, invalid: true };
   try {
-    const text = await readFile(path, "utf8");
-    await assertStateDirectoryIdentity(stateDirectory);
-    const value = JSON.parse(text);
+    const value = JSON.parse(leaf.text);
     const valid = validator(value);
     return { path, value: valid ? value : null, invalid: !valid };
-  } catch (error) {
-    if (error instanceof StateIdentityChangedError) throw error;
+  } catch {
     return { path, value: null, invalid: true };
   }
 }
 
-async function inspectRegularFile(path, stateDirectory) {
-  await assertStateDirectoryIdentity(stateDirectory);
-  const info = await statIfExists(path);
-  await assertStateDirectoryIdentity(stateDirectory);
-  if (!info) return { path, exists: false, invalid: false };
-  const valid = info.isFile() && !info.isSymbolicLink();
-  return { path, exists: valid, invalid: !valid };
+async function inspectRegularFile(path, operation) {
+  const leaf = await openRegularLeaf(path, operation.stateDirectory);
+  if (leaf.missing) return { path, exists: false, invalid: false };
+  if (leaf.invalid) return { path, exists: false, invalid: true };
+  await leaf.handle.close();
+  return { path, exists: true, invalid: false };
 }
 
-async function quarantineInvalidState(paths, stateDirectory) {
+async function quarantineInvalidState(paths, operation) {
   for (const path of paths) {
-    await assertStateDirectoryIdentity(stateDirectory);
-    const timestamp = Date.now();
-    await rename(path, `${path}.corrupt-${timestamp}`);
-    await assertStateDirectoryIdentity(stateDirectory);
+    await assertOperationOwnership(operation);
+    await rename(path, `${path}.corrupt-${Date.now()}-${randomUUID()}`);
+    await assertOperationOwnership(operation);
   }
 }
 
@@ -196,6 +210,21 @@ async function ensureStateDirectory(directory) {
   await mkdir(directory, { recursive: true });
 }
 
+async function supportsSecureStateDirectory(directory) {
+  if (typeof fsConstants.O_DIRECTORY !== "number" || typeof fsConstants.O_NOFOLLOW !== "number") return false;
+  let handle;
+  try {
+    const before = await lstat(directory);
+    handle = await open(directory, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+    const handleInfo = await handle.stat();
+    return sameFileIdentity(before, handleInfo) && Boolean(await verifiedFdRoot(handle.fd, before));
+  } catch {
+    return false;
+  } finally {
+    await handle?.close();
+  }
+}
+
 async function openStateDirectory(directory) {
   const before = await statIfExists(directory);
   if (!before) throw new StateIdentityChangedError();
@@ -204,39 +233,57 @@ async function openStateDirectory(directory) {
 
   let handle;
   try {
-    let flags = fsConstants.O_RDONLY;
-    if (typeof fsConstants.O_DIRECTORY === "number") flags |= fsConstants.O_DIRECTORY;
-    if (typeof fsConstants.O_NOFOLLOW === "number") flags |= fsConstants.O_NOFOLLOW;
-    try {
-      handle = await open(directory, flags);
-    } catch (error) {
-      if (!["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(error?.code)) throw error;
-      handle = await open(directory, fsConstants.O_RDONLY);
+    handle = await open(directory, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+    const handleInfo = await handle.stat();
+    if (!sameFileIdentity(before, handleInfo)) throw new StateIdentityChangedError();
+    const fdRoot = await verifiedFdRoot(handle.fd, before);
+    if (!fdRoot) {
+      await handle.close();
+      return null;
     }
     const after = await statIfExists(directory);
     if (!after || after.isSymbolicLink() || !after.isDirectory() || !sameFileIdentity(before, after)) {
       throw new StateIdentityChangedError();
     }
-    const realDirectory = await realpath(directory);
-    return { directory, realDirectory, dev: before.dev, ino: before.ino };
+    return { directory, fdRoot, handle, dev: before.dev, ino: before.ino };
   } catch (error) {
+    await handle?.close();
     if (error?.code === "ELOOP") throw new StateIdentityChangedError();
     throw error;
-  } finally {
-    await handle?.close();
   }
 }
 
-// Node has no openat-style API for fd-relative writes, so mutations recheck this identity and fail closed.
+async function verifiedFdRoot(fd, expected) {
+  const candidates = process.platform === "linux"
+    ? [`/proc/self/fd/${fd}`, `/dev/fd/${fd}`]
+    : [`/dev/fd/${fd}`, `/proc/self/fd/${fd}`];
+  for (const candidate of candidates) {
+    try {
+      const info = await stat(candidate);
+      // Darwin reports the fd-device's dev here; the open handle already verified dev+ino, and the fd-root must share its inode.
+      if (info.isDirectory() && info.ino === expected.ino) {
+        await readdir(candidate);
+        return candidate;
+      }
+    } catch {
+      // Try the platform's other fd namespace before returning a safe failure.
+    }
+  }
+  return "";
+}
+
+// Node has no openat API. Use a verified live fd-root for every state path; unsupported platforms fail closed.
 async function assertStateDirectoryIdentity(stateDirectory) {
+  const fdInfo = await stat(stateDirectory.fdRoot).catch(() => null);
   const current = await statIfExists(stateDirectory.directory);
-  if (!current || current.isSymbolicLink() || !current.isDirectory() || !sameFileIdentity(stateDirectory, current)) {
+  if (!fdInfo || !fdInfo.isDirectory() || fdInfo.ino !== stateDirectory.ino || !current || current.isSymbolicLink()
+    || !current.isDirectory() || !sameFileIdentity(stateDirectory, current)) {
     throw new StateIdentityChangedError();
   }
 }
 
 function pathsForStateDirectory(paths, stateDirectory) {
-  const directory = stateDirectory.realDirectory;
+  const directory = stateDirectory.fdRoot;
   return {
     ...paths,
     directory,
@@ -248,95 +295,147 @@ function pathsForStateDirectory(paths, stateDirectory) {
   };
 }
 
-function sameFileIdentity(first, second) {
-  return first.dev === second.dev && first.ino === second.ino;
+async function closeStateDirectory(stateDirectory) {
+  await stateDirectory?.handle.close();
 }
 
 async function acquireLock(stateDirectory) {
-  const lockPath = join(stateDirectory.realDirectory, ".lock");
+  const lockPath = join(stateDirectory.fdRoot, ".lock");
   const startedAt = Date.now();
-  const busyResult = (attempts) => ({
-    lockPath: null,
-    lockAttempts: attempts,
-    lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
-    identityChanged: false,
-  });
   let attempts = 0;
   while (true) {
-    if (attempts > 0 && Date.now() >= startedAt + LOCK_TIMEOUT_MS) return busyResult(attempts);
+    if (attempts > 0 && Date.now() >= startedAt + LOCK_TIMEOUT_MS) return busyLock(attempts, startedAt);
     attempts += 1;
     try {
       await assertStateDirectoryIdentity(stateDirectory);
       await mkdir(lockPath, { recursive: false });
-      await assertStateDirectoryIdentity(stateDirectory);
-      return {
-        lockPath,
-        lockAttempts: attempts,
-        lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
-        identityChanged: false,
-      };
+      return await createLockOwner(lockPath, stateDirectory, attempts, startedAt);
     } catch (error) {
-      if (error instanceof StateIdentityChangedError) {
-        return {
-          lockPath: null,
-          lockAttempts: attempts,
-          lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
-          identityChanged: true,
-        };
-      }
+      if (error instanceof StateIdentityChangedError) return identityChangedLock(attempts, startedAt);
+      if (error instanceof LockOwnershipLostError) throw error;
       if (error?.code !== "EEXIST") throw error;
-      if (await removeEmptyStaleLock(lockPath, stateDirectory)) continue;
+      if (await reclaimStaleLock(lockPath, stateDirectory)) continue;
       const remainingMs = startedAt + LOCK_TIMEOUT_MS - Date.now();
-      if (remainingMs <= 0) return busyResult(attempts);
+      if (remainingMs <= 0) return busyLock(attempts, startedAt);
       await delay(Math.min(LOCK_RETRY_MS, remainingMs));
     }
   }
 }
 
-async function removeEmptyStaleLock(lockPath, stateDirectory) {
+async function createLockOwner(lockPath, stateDirectory, lockAttempts, startedAt) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  const lockInfo = await statIfExists(lockPath);
+  if (!lockInfo || lockInfo.isSymbolicLink() || !lockInfo.isDirectory()) throw new LockOwnershipLostError();
+  const owner = {
+    token: randomUUID(),
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    startedEpochMs: Date.now(),
+    startedMonotonicMs: Number(process.hrtime.bigint() / 1_000_000n),
+  };
+  const ownerPath = join(lockPath, "owner.json");
+  await writeFile(ownerPath, `${JSON.stringify(owner)}\n`, "utf8");
+  const operation = { lockPath, ownerPath, token: owner.token, stateDirectory, lockAttempts, startedAt };
+  await assertOperationOwnership(operation);
+  return operation;
+}
+
+async function reclaimStaleLock(lockPath, stateDirectory) {
   await assertStateDirectoryIdentity(stateDirectory);
   const before = await statIfExists(lockPath);
   if (!before || before.isSymbolicLink() || !before.isDirectory() || Date.now() - before.mtimeMs <= STALE_LOCK_AGE_MS) {
     return false;
   }
-  let entries;
-  try {
-    entries = await readdir(lockPath);
-  } catch {
-    await assertStateDirectoryIdentity(stateDirectory);
-    return false;
-  }
-  const after = await statIfExists(lockPath);
-  if (!after || !sameFileIdentity(before, after) || after.isSymbolicLink() || !after.isDirectory() || entries.length > 0) {
-    return false;
-  }
+  const owner = await readLockOwner(join(lockPath, "owner.json"), stateDirectory);
+  if (owner && isPidLive(owner.pid)) return false;
   await assertStateDirectoryIdentity(stateDirectory);
+  const reclaimedPath = join(stateDirectory.fdRoot, `.lock.reclaimed-${randomUUID()}`);
   try {
-    await rmdir(lockPath);
+    await rename(lockPath, reclaimedPath);
   } catch (error) {
-    if (error?.code === "ENOENT" || error?.code === "ENOTEMPTY" || error?.code === "EEXIST" || error?.code === "ENOTDIR") return false;
+    if (error?.code === "ENOENT" || error?.code === "EEXIST" || error?.code === "ENOTDIR") return false;
     throw error;
   }
   await assertStateDirectoryIdentity(stateDirectory);
   return true;
 }
 
-async function releaseLock(lockPath, stateDirectory) {
+function isPidLive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    await assertStateDirectoryIdentity(stateDirectory);
+    process.kill(pid, 0);
+    return true;
   } catch (error) {
-    if (error instanceof StateIdentityChangedError) return;
+    return error?.code === "EPERM";
+  }
+}
+
+async function assertOperationOwnership(operation) {
+  await assertStateDirectoryIdentity(operation.stateDirectory);
+  const owner = await readLockOwner(operation.ownerPath, operation.stateDirectory);
+  if (!owner || owner.token !== operation.token) throw new LockOwnershipLostError();
+}
+
+async function releaseOwnedLock(operation) {
+  try {
+    await assertOperationOwnership(operation);
+  } catch (error) {
+    if (error instanceof StateIdentityChangedError || error instanceof LockOwnershipLostError) return;
+    throw error;
+  }
+  await rm(operation.ownerPath, { force: true });
+  await assertStateDirectoryIdentity(operation.stateDirectory);
+  try {
+    await rmdir(operation.lockPath);
+  } catch (error) {
+    if (error?.code !== "ENOENT" && error?.code !== "ENOTEMPTY") throw error;
+  }
+}
+
+async function readLockOwner(path, stateDirectory) {
+  const leaf = await readLeafText(path, stateDirectory);
+  if (leaf.missing || leaf.invalid) return null;
+  try {
+    const value = JSON.parse(leaf.text);
+    return isObject(value) && typeof value.token === "string" && Number.isInteger(value.pid) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readLeafText(path, stateDirectory) {
+  const leaf = await openRegularLeaf(path, stateDirectory);
+  if (leaf.missing || leaf.invalid) return leaf;
+  try {
+    const text = await leaf.handle.readFile({ encoding: "utf8" });
+    await assertStateDirectoryIdentity(stateDirectory);
+    return { missing: false, invalid: false, text };
+  } finally {
+    await leaf.handle.close();
+  }
+}
+
+async function openRegularLeaf(path, stateDirectory) {
+  await assertStateDirectoryIdentity(stateDirectory);
+  let handle;
+  try {
+    handle = await open(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  } catch (error) {
+    if (error?.code === "ENOENT") return { missing: true, invalid: false };
+    if (error?.code === "ELOOP" || error?.code === "ENOTDIR") return { missing: false, invalid: true };
     throw error;
   }
   try {
-    await rmdir(lockPath);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-  try {
+    const info = await handle.stat();
     await assertStateDirectoryIdentity(stateDirectory);
+    if (!info.isFile()) {
+      await handle.close();
+      return { missing: false, invalid: true };
+    }
+    return { missing: false, invalid: false, handle };
   } catch (error) {
-    if (!(error instanceof StateIdentityChangedError)) throw error;
+    await handle.close();
+    throw error;
   }
 }
 
@@ -349,26 +448,26 @@ async function ensureGitExclude(excludePath) {
   await writeTextAtomic(excludePath, retained.join("\n"));
 }
 
-async function writeTextAtomic(path, text, stateDirectory) {
-  const temporaryPath = stateDirectory
-    ? join(stateDirectory.realDirectory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
+async function writeTextAtomic(path, text, operation) {
+  const temporaryPath = operation
+    ? join(operation.stateDirectory.fdRoot, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
     : `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    if (stateDirectory) await assertStateDirectoryIdentity(stateDirectory);
+    if (operation) await assertOperationOwnership(operation);
     await writeFile(temporaryPath, text, "utf8");
-    if (stateDirectory) await assertStateDirectoryIdentity(stateDirectory);
+    if (operation) await assertOperationOwnership(operation);
     await rename(temporaryPath, path);
-    if (stateDirectory) await assertStateDirectoryIdentity(stateDirectory);
+    if (operation) await assertOperationOwnership(operation);
   } catch (error) {
-    await removeTemporaryFile(temporaryPath, stateDirectory);
+    await removeTemporaryFile(temporaryPath, operation);
     throw error;
   }
 }
 
-async function removeTemporaryFile(path, stateDirectory) {
-  if (stateDirectory) {
+async function removeTemporaryFile(path, operation) {
+  if (operation) {
     try {
-      await assertStateDirectoryIdentity(stateDirectory);
+      await assertOperationOwnership(operation);
     } catch {
       return;
     }
@@ -388,10 +487,7 @@ function createPilot(repoRoot, now) {
 }
 
 function createMetrics() {
-  return {
-    schema: METRICS_SCHEMA,
-    phaseCounters: { baseline: 0, intervention: 0 },
-  };
+  return { schema: METRICS_SCHEMA, phaseCounters: { baseline: 0, intervention: 0 } };
 }
 
 function renderPitfallsMarkdown(pitfalls) {
@@ -416,11 +512,7 @@ function isPitfalls(value) {
   return isObject(value)
     && value.schema === PITFALLS_SCHEMA
     && Array.isArray(value.pitfalls)
-    && value.pitfalls.every(isPitfall);
-}
-
-function isPitfall(value) {
-  return isObject(value) && typeof value.id === "string" && value.id.length > 0;
+    && value.pitfalls.every((pitfall) => isObject(pitfall) && typeof pitfall.id === "string" && pitfall.id.length > 0);
 }
 
 function isMetrics(value) {
@@ -469,6 +561,28 @@ function runGit(repoRoot, args) {
   return result.stdout.trim();
 }
 
+function sameFileIdentity(first, second) {
+  return first.dev === second.dev && first.ino === second.ino;
+}
+
+function busyLock(lockAttempts, startedAt) {
+  return {
+    lockPath: null,
+    lockAttempts,
+    lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
+    identityChanged: false,
+  };
+}
+
+function identityChangedLock(lockAttempts, startedAt) {
+  return {
+    lockPath: null,
+    lockAttempts,
+    lockWaitMs: Math.min(LOCK_TIMEOUT_MS, Date.now() - startedAt),
+    identityChanged: true,
+  };
+}
+
 function busyResult(paths, lock) {
   return {
     ok: false,
@@ -486,6 +600,14 @@ function readOnlyResult(paths, reason, state) {
 
 function identityChangedResult(paths) {
   return readOnlyResult(paths, "STATE_IDENTITY_CHANGED", emptyState());
+}
+
+function lockOwnershipLostResult(paths) {
+  return readOnlyResult(paths, "LOCK_OWNERSHIP_LOST", emptyState());
+}
+
+function safetyUnsupportedResult(paths) {
+  return readOnlyResult(paths, "SECURE_STATE_UNSUPPORTED", emptyState());
 }
 
 function emptyState() {
